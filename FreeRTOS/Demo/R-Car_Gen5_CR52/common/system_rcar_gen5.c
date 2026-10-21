@@ -39,7 +39,6 @@ extern const uint32_t _TCM_SIZE;
 
 extern uint32_t __tcm_start__, __tcm_end__;
 extern const uint32_t __kernel_region_start__, __kernel_region_end__;
-static int is_linker_tcm_symbols_define = 0;
 
 extern char __CONFIG_SILENT_CONSOLE__ __attribute__((weak)); /* Weak linker symbol for log control, NULL if not defined in linker script */
 extern uint32_t _Reset;
@@ -56,23 +55,6 @@ extern int main(void);
 
 extern void __libc_init_array(void) ;
 
-static int init_linker_symbols_check(void)
-{
-#if (TCM_ENABLE == 1)
-    if ((__kernel_region_start__ != 0u) && (__kernel_region_end__ != 0u) &&
-        (__tcm_start__ != 0u) && (__tcm_end__ != 0u) &&
-        (uint32_t)&_TCM_SIZE != 0u &&
-        ((uint32_t)&__kernel_region_end__ > (uint32_t)&__kernel_region_start__) &&
-        ((uint32_t)&__tcm_end__ > (uint32_t)&__tcm_start__))
-    {
-        return 1;
-    }
-    return 0;
-#else
-    return 0;
-#endif
-}
-
 static void Init_MPU(void)
 {
 //    uint32_t entry_address = (uint32_t) &_RAM_START;
@@ -81,19 +63,10 @@ static void Init_MPU(void)
 
     MPU_Init();
 
-    is_linker_tcm_symbols_define = init_linker_symbols_check();
-
 #if (TCM_ENABLE == 1)    
-    if (is_linker_tcm_symbols_define == 1) 
-    {
         MPU_SetRegion(REGION_SRAM_ATTR((uint32_t) &__kernel_region_start__, (uint32_t) &__kernel_region_end__ - (uint32_t) &__kernel_region_start__));
         MPU_SetRegion(REGION_TCM_ATTR((uint32_t) &__tcm_start__, (uint32_t) &_TCM_SIZE));
         MPU_SetRegion(REGION_SRAM_ATTR((uint32_t) &__tcm_end__, (uint32_t) &_RAM_SIZE - ((uint32_t) &__tcm_end__ - (uint32_t) &__kernel_region_start__)));
-    }
-    else
-    {
-        MPU_SetRegion(REGION_SRAM_ATTR((uint32_t) &_RAM_START, (uint32_t) &_RAM_SIZE));
-    }
 #else
     MPU_SetRegion(REGION_SRAM_ATTR((uint32_t) &_RAM_START, (uint32_t) &_RAM_SIZE));
 #endif
@@ -328,8 +301,6 @@ void SystemInit(void)
     Init_MPU();
 
 #if (TCM_ENABLE == 1)   
-    if (is_linker_tcm_symbols_define == 1) 
-    {
         st_memory_t info_osal = R_UTILS_GetMemoryRegionInfo(OSAL, 0);
         volatile uint32_t *osal_mem = (volatile uint32_t *)info_osal.base_address;
         memcpy((void *)osal_mem, &__tcm_start__, (size_t)&_TCM_SIZE);
@@ -342,7 +313,6 @@ void SystemInit(void)
 
         memcpy(&__tcm_start__, (void *)osal_mem, (size_t)&_TCM_SIZE);
         memset((void *)osal_mem, 0, (size_t)&_TCM_SIZE);
-    }
 #endif
 
 #if (CACHE == 1)
