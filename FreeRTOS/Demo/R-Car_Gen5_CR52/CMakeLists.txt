@@ -117,19 +117,16 @@ if(BOARD STREQUAL "mdp_x5h_hil" OR BOARD STREQUAL "mdp_aiacc_hil")
     add_compile_definitions(UCIE_HW_AVAILABLE=1)
 endif()
 
+if(BOARD STREQUAL "x5h_ironhide" OR BOARD STREQUAL "mdp_x5h_hil")
+    add_compile_definitions(TCM_HW_AVAILABLE=1)
+endif()
+
 message(STATUS "board: ${BOARD}")
 message(STATUS "BOARD_ID: ${BOARD_ID}")
 
 ### Set common build flags
 set(CACHE 1 CACHE BOOL "Enable cache for CPU CR52")
 message(STATUS "CACHE option: ${CACHE}")
-
-if(BOARD STREQUAL "x5h_ironhide" OR BOARD STREQUAL "mdp_x5h_hil")
-    set(TCM_ENABLE 1 CACHE BOOL "Enable TCM for CPU CR52")
-else()
-    set(TCM_ENABLE 0 CACHE BOOL "Disable TCM for CPU CR52")
-endif()
-message(STATUS "TCM option: ${TCM_ENABLE}")
 
 set(LIBRARY_LOG_LEVEL 1 CACHE STRING "Library log level")
 message(STATUS "LIBRARY_LOG_LEVEL is defined as: ${LIBRARY_LOG_LEVEL}")
@@ -172,7 +169,6 @@ add_compile_options(
     -ffreestanding -mfpu=neon-fp-armv8 -mcpu=cortex-r52 -mtune=cortex-r52 -mfloat-abi=softfp
     -Wno-unknown-pragmas -DSCMI_DEBUG -DBOARD=${BOARD_ID} -DRAM_REGION=${RAM_REGION} -g
     -DCACHE=${CACHE}
-    -DTCM_ENABLE=${TCM_ENABLE}
     ${global_definition}
     -D${UCIE_VER}=2 -D${UCIE_CONW}=1
     -DLIBRARY_LOG_LEVEL=${LIBRARY_LOG_LEVEL}

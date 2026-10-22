@@ -26,4 +26,7 @@ MEMORY
 /* 0 = Enable logs output (Default), 1 = Disable logs output */
 __CONFIG_SILENT_CONSOLE__ = 0;
 
+/* 0 = Enable TCM (Default), 1 = Disable TCM */
+__CONFIG_TCM_DISABLE__    = 0;
+
 ENTRY(_Reset)
