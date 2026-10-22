@@ -77,7 +77,6 @@ static void Init_MPU(void)
     {
         MPU_SetRegion(REGION_SRAM_ATTR((uint32_t) &_RAM_START, (uint32_t) &_RAM_SIZE));
     }    
-    
     for (int i = 0; i < sizeof(RCAR_MEMMORY_ARR)/sizeof(st_memory_region_t); i++) {
        
         uint8_t ret = 0;
