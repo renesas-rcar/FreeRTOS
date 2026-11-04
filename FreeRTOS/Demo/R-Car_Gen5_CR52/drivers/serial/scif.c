@@ -110,6 +110,11 @@ void wait(uint32_t count)
 
 typedef void (*uart_irq_callback_user_data_t)(void *user_data);
 
+static uint8_t uart_rcar_read_8(uint32_t offs)
+{
+	return sys_read8(scif_base + offs);
+}
+
 static void uart_rcar_write_8(uint32_t offs, uint8_t value)
 {
 	sys_write8(value, scif_base + offs);
@@ -271,7 +276,7 @@ int console_getc(unsigned char *p_char) {
 	}
 	else
 	{
-		*p_char = uart_rcar_read_16(SCFRDR);
+		*p_char = uart_rcar_read_8(SCFRDR);
 
 		reg_val = uart_rcar_read_16(SCFSR);
 		reg_val &= ~SCFSR_RDF;
