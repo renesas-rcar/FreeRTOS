@@ -256,6 +256,15 @@
             ],
             "dependency": "No",
             "status": "Test"
+        },
+        {
+            "module": "gptp_timer",
+            "name": "gptp_timer_app",
+            "bin": [
+                "gptp_timer_app.srec"
+            ],
+            "dependency": "No",
+            "status": "Test"
         }
     ]
 }

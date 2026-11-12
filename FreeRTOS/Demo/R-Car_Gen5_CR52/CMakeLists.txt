@@ -304,6 +304,7 @@ set(bsp_source
     ${BSP_DIR}/drivers/taud/r_taud_api.c
     ${BSP_DIR}/drivers/ecm/r_ecm.c
     ${UCIE_SRC_LIST}
+    ${BSP_DIR}/drivers/gptp-timer/r_gptp.c
 )
 
 if(BOARD STREQUAL "mdp_aiacc_hil")
@@ -369,6 +370,7 @@ target_include_directories(freertos_bsp
         $<BUILD_INTERFACE:${BSP_DIR}/drivers/taud>
         $<BUILD_INTERFACE:${BSP_DIR}/drivers/ecm>
         $<BUILD_INTERFACE:${BSP_DIR}/drivers/tcm>
+        $<BUILD_INTERFACE:${BSP_DIR}/drivers/gptp-timer>
         # LOGGING
         $<BUILD_INTERFACE:${LOGGING_DIR}>
         # COMMON
