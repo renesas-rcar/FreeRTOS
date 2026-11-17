@@ -27,6 +27,6 @@ MEMORY
 __CONFIG_SILENT_CONSOLE__ = 0;
 
 /* 0 = Enable TCM (Default), 1 = Disable TCM */
-__CONFIG_TCM_DISABLE__    = 0;
+__CONFIG_TCM_DISABLE__    = 1;
 
 ENTRY(_Reset)
