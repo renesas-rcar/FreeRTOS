@@ -43,7 +43,7 @@ static int32_t  loc_WaitMsrEvent(r_i2c_Unit_t Unit, uint32_t EventMask, uint64_t
 static int32_t loc_ReadCommon(r_i2c_Unit_t Unit, uint32_t SlaveAddr, uint8_t *Bytes, uint32_t NumBytes, uint64_t event_timeout_counts);
 static int32_t rcar_dma_request_id(r_i2c_Unit_t Unit, bool is_read);
 static int32_t rcar_i2c_reset_unit(r_i2c_Unit_t Unit);
-static uintptr_t R_I2C_PRV_GetRegbase(r_i2c_Unit_t I2cUnit);
+static uintptr_t rcar_i2c_get_reg_base(r_i2c_Unit_t I2cUnit);
 static int recover_bus(r_i2c_Unit_t Unit, uint64_t recovery_count);
 
 /* DMA functions */
@@ -53,19 +53,19 @@ static int  rcar_i2c_dma_deinit(i2c_instance_ctrl_t * p_instance_ctrl);
 static void rcar_i2c_dma_free(i2c_instance_ctrl_t * p_instance_ctrl);
 
 /* Interrupt functions */
-static void r_i2c_isr_handler(void * const p_context);
+static void rcar_i2c_isr(void * const p_context);
 static void rcar_i2c_irq_recv(i2c_instance_ctrl_t *p_instance_ctrl, uint32_t msr);
 static void rcar_i2c_irq_send(i2c_instance_ctrl_t *p_instance_ctrl, uint32_t msr);
-static int  RCar_I2C_DisableGICInterrupt(r_i2c_Unit_t Unit);
-static int  R_I2C_SetInterruptCallback(r_i2c_Unit_t Unit, IrqHandlerFn handler, void *ctx);
-static int  R_I2C_Irq_handler(i2c_instance_ctrl_t *p_instance_ctrl);
+static int  rcar_i2c_irq_disable(r_i2c_Unit_t Unit);
+static int  rcar_i2c_irq_handler(i2c_instance_ctrl_t *p_instance_ctrl);
 
 /* Core I2C functions */
 static int      RCar_I2C_Init(i2c_instance_ctrl_t *p_instance_ctrl);
 static int      RCar_I2C_Close(i2c_instance_ctrl_t *p_instance_ctrl);
-static int32_t RCar_I2C_Write(i2c_instance_ctrl_t *p_instance_ctrl, uint8_t *Bytes, uint32_t NumBytes);
-static int32_t RCar_I2C_Read(r_i2c_Unit_t Unit, uint32_t SlaveAddr, uint8_t *Bytes, uint32_t NumBytes, uint64_t event_timeout_counts);
-static int32_t RCar_I2C_ReadRegMap(i2c_instance_ctrl_t *p_instance_ctrl, uint32_t SlaveReg, uint8_t *Bytes, uint32_t NumBytes);
+static int32_t  RCar_I2C_Write(i2c_instance_ctrl_t *p_instance_ctrl, uint8_t *Bytes, uint32_t NumBytes);
+static int32_t  RCar_I2C_Read(r_i2c_Unit_t Unit, uint32_t SlaveAddr, uint8_t *Bytes, uint32_t NumBytes, uint64_t event_timeout_counts);
+static int32_t  RCar_I2C_ReadRegMap(i2c_instance_ctrl_t *p_instance_ctrl, uint32_t SlaveReg, uint8_t *Bytes, uint32_t NumBytes);
+static int      RCar_I2C_InterruptSetUp(r_i2c_Unit_t Unit, IrqHandlerFn handler, void *ctx);
 
 /* Utility functions */
 static int i2c_abort_seq_master(i2c_instance_ctrl_t * const p_instance_ctrl);
@@ -211,7 +211,7 @@ int R_I2C_CallbackSet(i2c_master_ctrl_t * const          p_ctrl,
     /* Only enable interrupt if using DMA */
     if (p_instance_ctrl->p_cfg->dma_single == true) 
     {
-        return R_I2C_SetInterruptCallback(p_instance_ctrl->p_cfg->channel, r_i2c_isr_handler, p_instance_ctrl);
+        return RCar_I2C_InterruptSetUp(p_instance_ctrl->p_cfg->channel, rcar_i2c_isr, p_instance_ctrl);
     }
 
     return -1;
@@ -249,7 +249,7 @@ int R_I2C_TimeoutEventSet(i2c_master_ctrl_t * const p_ctrl, uint32_t timeout_ms)
 static int32_t loc_WaitMsrEvent(r_i2c_Unit_t Unit, uint32_t EventMask, uint64_t event_timeout_counts)
 {
     uint32_t val;
-    uintptr_t i2c_base_addr = R_I2C_PRV_GetRegbase(Unit);
+    uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(Unit);
     uint64_t start = R_UTILS_GetTimerCounter();
 
     /* Ignore reserved bits */
@@ -277,7 +277,7 @@ static int32_t loc_WaitMsrEvent(r_i2c_Unit_t Unit, uint32_t EventMask, uint64_t 
 static int RCar_I2C_Init(i2c_instance_ctrl_t * p_instance_ctrl)
 {
     r_i2c_Unit_t Unit = p_instance_ctrl->p_cfg->channel;
-    uintptr_t i2c_base_addr = R_I2C_PRV_GetRegbase(Unit);
+    uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(Unit);
     int ret;
 
     ret = rcar_i2c_reset_unit(Unit);
@@ -382,7 +382,7 @@ static int32_t loc_ReadCommon(r_i2c_Unit_t Unit, uint32_t SlaveAddr,
                                uint8_t *Bytes, uint32_t NumBytes, uint64_t event_timeout_counts)
 {
     (void)SlaveAddr;
-    uintptr_t i2c_base_addr = R_I2C_PRV_GetRegbase(Unit);
+    uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(Unit);
     uint32_t val;
     uint32_t i;
     int r;
@@ -519,7 +519,7 @@ static int32_t RCar_I2C_Write(i2c_instance_ctrl_t * p_instance_ctrl, uint8_t * B
     uint32_t SlaveAddr = p_instance_ctrl->p_cfg->slave;
     p_instance_ctrl->p_buff = Bytes;
     p_instance_ctrl->total = NumBytes;
-    uintptr_t i2c_base_addr = R_I2C_PRV_GetRegbase(Unit);
+    uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(Unit);
     uint32_t val;
     int r;
     uint64_t start = R_UTILS_GetTimerCounter();
@@ -660,7 +660,7 @@ static int32_t RCar_I2C_ReadRegMap(i2c_instance_ctrl_t * p_instance_ctrl, uint32
     uint32_t SlaveAddr = p_instance_ctrl->p_cfg->slave;
     p_instance_ctrl->p_buff = Bytes;
     p_instance_ctrl->total = NumBytes;
-    uintptr_t i2c_base_addr = R_I2C_PRV_GetRegbase(Unit);
+    uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(Unit);
     uint32_t val;
     int r;
     uint64_t start = R_UTILS_GetTimerCounter();
@@ -743,7 +743,7 @@ static int32_t RCar_I2C_ReadRegMap(i2c_instance_ctrl_t * p_instance_ctrl, uint32
 // Read from slave at default offset 0x00
 static int32_t RCar_I2C_Read(r_i2c_Unit_t Unit, uint32_t SlaveAddr, uint8_t *Bytes, uint32_t NumBytes, uint64_t event_timeout_counts)
 {
-    uintptr_t i2c_base_addr = R_I2C_PRV_GetRegbase(Unit);
+    uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(Unit);
     uint32_t val;
     uint64_t start = R_UTILS_GetTimerCounter();
 
@@ -773,13 +773,13 @@ static int32_t RCar_I2C_Read(r_i2c_Unit_t Unit, uint32_t SlaveAddr, uint8_t *Byt
 static int RCar_I2C_Close(i2c_instance_ctrl_t *p_instance_ctrl)
 {
     r_i2c_Unit_t Unit = p_instance_ctrl->p_cfg->channel;
-    uintptr_t i2c_base_addr = R_I2C_PRV_GetRegbase(Unit);
     uint32_t clock_id = i2c_clock_domain_id[Unit];
+    uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(Unit);
     int ret = 0;
 
     if (p_instance_ctrl->p_cfg->dma_single == true)
     {
-        if (RCar_I2C_DisableGICInterrupt(Unit) != 0)
+        if (rcar_i2c_irq_disable(Unit) != 0)
         {
             LogError(("Error: Disable I2C interrupt failed.\r\n"));
             ret = -1;
@@ -815,7 +815,7 @@ static void rcar_i2c_dma_callback(void *p_context)
     i2c_instance_ctrl_t *p_instance_ctrl = (i2c_instance_ctrl_t *)p_context;
     r_i2c_Unit_t Unit = p_instance_ctrl->p_cfg->channel;
 
-    uintptr_t i2c_base_addr = R_I2C_PRV_GetRegbase(Unit);
+    uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(Unit);
     /* Disable DMA transmission */
     R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICDMAER, 0); 
 
@@ -857,7 +857,7 @@ static int rcar_i2c_dma_setup_transfer(i2c_instance_ctrl_t * p_instance_ctrl)
 {
     volatile bool is_read = p_instance_ctrl->read;
     r_i2c_Unit_t Unit = p_instance_ctrl->p_cfg->channel;
-    uintptr_t i2c_base_addr = R_I2C_PRV_GetRegbase(Unit);
+    uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(Unit);
     uint8_t *buf;
     uint32_t len;
 
@@ -914,7 +914,7 @@ static int rcar_i2c_dma_setup_transfer(i2c_instance_ctrl_t * p_instance_ctrl)
 static void rcar_i2c_irq_recv(i2c_instance_ctrl_t *p_instance_ctrl, uint32_t msr)
 {
     r_i2c_Unit_t Unit = p_instance_ctrl->p_cfg->channel;
-    uintptr_t i2c_base_addr = R_I2C_PRV_GetRegbase(Unit);
+    uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(Unit);
     volatile bool read_done = p_instance_ctrl->dma_read_done;
     volatile bool final_phase_read = p_instance_ctrl->dma_final_phase_read;
 
@@ -1004,7 +1004,7 @@ static void rcar_i2c_irq_send(i2c_instance_ctrl_t *p_instance_ctrl, uint32_t msr
     r_i2c_Unit_t Unit = p_instance_ctrl->p_cfg->channel;
     volatile bool read = p_instance_ctrl->read;
     volatile bool write_done = p_instance_ctrl->dma_write_done;
-    uintptr_t i2c_base_addr = R_I2C_PRV_GetRegbase(Unit);
+    uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(Unit);
 
     /* Handle both Read & Write */
     if ((msr & R_I2C_MAT_BIT) == R_I2C_MAT_BIT) 
@@ -1097,9 +1097,8 @@ static void rcar_i2c_irq_send(i2c_instance_ctrl_t *p_instance_ctrl, uint32_t msr
     }
 }
 
-static int R_I2C_SetInterruptCallback(r_i2c_Unit_t Unit, IrqHandlerFn handler, void *ctx)
+static int RCar_I2C_InterruptSetUp(r_i2c_Unit_t Unit, IrqHandlerFn handler, void *ctx)
 {
-    uintptr_t i2c_base_addr = R_I2C_PRV_GetRegbase(Unit);
     uint32_t int_id;
 
     if ((uint32_t)Unit >= R_I2C_LAST)
@@ -1122,9 +1121,8 @@ static int R_I2C_SetInterruptCallback(r_i2c_Unit_t Unit, IrqHandlerFn handler, v
     return 0;
 }
 
-static int RCar_I2C_DisableGICInterrupt(r_i2c_Unit_t Unit)
+static int rcar_i2c_irq_disable(r_i2c_Unit_t Unit)
 {
-    uintptr_t i2c_base_addr = R_I2C_PRV_GetRegbase(Unit);
     uint32_t int_id;
 
     if ((uint32_t)Unit >= R_I2C_LAST)
@@ -1141,10 +1139,10 @@ static int RCar_I2C_DisableGICInterrupt(r_i2c_Unit_t Unit)
     return 0;
 }
 
-static int R_I2C_Irq_handler(i2c_instance_ctrl_t * p_instance_ctrl)
+static int rcar_i2c_irq_handler(i2c_instance_ctrl_t * p_instance_ctrl)
 {
     r_i2c_Unit_t Unit = p_instance_ctrl->p_cfg->channel;
-    uintptr_t i2c_base_addr = R_I2C_PRV_GetRegbase(Unit);
+    uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(Unit);
     static uint32_t msr;
     uint32_t val = 0;
 
@@ -1186,12 +1184,12 @@ static int i2c_abort_seq_master (i2c_instance_ctrl_t * const p_instance_ctrl) {
     return 0;
 }
 
-static void r_i2c_isr_handler(void * const p_context)
+static void rcar_i2c_isr(void * const p_context)
 {
     i2c_instance_ctrl_t * p_instance_ctrl = (i2c_instance_ctrl_t *) p_context;
 
     // Call to HAL driver to process data.
-    (void)R_I2C_Irq_handler(p_instance_ctrl);
+    (void)rcar_i2c_irq_handler(p_instance_ctrl);
 
     // if (p_instance_ctrl->p_callback != NULL) {
     //     p_instance_ctrl->p_callback(p_context);
@@ -1219,7 +1217,7 @@ static int32_t rcar_i2c_reset_unit(r_i2c_Unit_t Unit)
     return 0;
 }
 
-static uintptr_t R_I2C_PRV_GetRegbase(r_i2c_Unit_t I2cUnit)
+static uintptr_t rcar_i2c_get_reg_base(r_i2c_Unit_t I2cUnit)
 {
     if ((uint32_t)I2cUnit >= (sizeof(i2c_base) / sizeof(i2c_base[0])))
     {
@@ -1233,7 +1231,7 @@ static uintptr_t R_I2C_PRV_GetRegbase(r_i2c_Unit_t I2cUnit)
 /* Attempt bus recovery by requesting STOP and waiting for bus free. */
 static int recover_bus(r_i2c_Unit_t Unit, uint64_t recovery_count)
 {
-    uintptr_t i2c_base_addr = R_I2C_PRV_GetRegbase(Unit);
+    uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(Unit);
     uint32_t mcr;
     uint64_t start;
 
@@ -1288,7 +1286,7 @@ static int rcar_i2c_dma_deinit(i2c_instance_ctrl_t * p_instance_ctrl)
 {
     int ret = 0;
     rDmacIrqCfg_t *p_irq_dma = p_instance_ctrl->p_dmac_handle_irq;
-    uintptr_t i2c_base_addr = R_I2C_PRV_GetRegbase(p_instance_ctrl->p_cfg->channel);
+    uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(p_instance_ctrl->p_cfg->channel);
 
     if (p_irq_dma == NULL)
     {
