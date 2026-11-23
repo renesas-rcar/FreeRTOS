@@ -522,7 +522,7 @@ static int32_t RCar_I2C_Write(i2c_instance_ctrl_t * p_instance_ctrl, uint8_t * B
     uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(Unit);
     uint32_t val;
     int r;
-    uint64_t start = R_UTILS_GetTimerCounter();
+    uint64_t start;
 
     /* Clear Master Status register */
     R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMSR, 0);
@@ -536,6 +536,7 @@ static int32_t RCar_I2C_Write(i2c_instance_ctrl_t * p_instance_ctrl, uint8_t * B
     /* Load the first byte into the shift register */
     R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICTXD, Bytes[0]);
 
+    start = R_UTILS_GetTimerCounter();
     do {
         val = R_I2C_PRV_RegRead32(i2c_base_addr + R_I2C_ICMCR);
         if ((R_UTILS_GetTimerCounter() - start) >= R_I2C_RECOVER_TIMEOUT_COUNT_FOR_500MS)
@@ -663,7 +664,7 @@ static int32_t RCar_I2C_ReadRegMap(i2c_instance_ctrl_t * p_instance_ctrl, uint32
     uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(Unit);
     uint32_t val;
     int r;
-    uint64_t start = R_UTILS_GetTimerCounter();
+    uint64_t start;
 
     /* Clear Master Status register */
     R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMSR, 0);
@@ -678,6 +679,7 @@ static int32_t RCar_I2C_ReadRegMap(i2c_instance_ctrl_t * p_instance_ctrl, uint32
     /* Load the slave register address into the shift register */
     R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICTXD, SlaveReg);
 
+    start = R_UTILS_GetTimerCounter();
     do {
         val = R_I2C_PRV_RegRead32(i2c_base_addr + R_I2C_ICMCR);
         if ((R_UTILS_GetTimerCounter() - start) >= R_I2C_RECOVER_TIMEOUT_COUNT_FOR_500MS)
@@ -745,7 +747,7 @@ static int32_t RCar_I2C_Read(r_i2c_Unit_t Unit, uint32_t SlaveAddr, uint8_t *Byt
 {
     uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(Unit);
     uint32_t val;
-    uint64_t start = R_UTILS_GetTimerCounter();
+    uint64_t start;
 
     /* Clear Master Status register */
     R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMSR, 0);
@@ -756,6 +758,7 @@ static int32_t RCar_I2C_Read(r_i2c_Unit_t Unit, uint32_t SlaveAddr, uint8_t *Byt
     /* Set Master Address register (slave addr + 0x01 read mode) */
     R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMAR, ((SlaveAddr << 1) + 1) & ICMAR_MASK_READ);
 
+    start = R_UTILS_GetTimerCounter();
     do {
         val = R_I2C_PRV_RegRead32(i2c_base_addr + R_I2C_ICMCR);
         if ((R_UTILS_GetTimerCounter() - start) >= R_I2C_RECOVER_TIMEOUT_COUNT_FOR_500MS)
