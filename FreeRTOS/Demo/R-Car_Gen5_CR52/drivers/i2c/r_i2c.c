@@ -547,6 +547,9 @@ static int32_t RCar_I2C_Write(i2c_instance_ctrl_t * p_instance_ctrl, uint8_t * B
 
     if (p_instance_ctrl->p_cfg->dma_single == true) 
     {
+        /* Reset to the initial value so a failed transfer does not affect the next transfer */
+        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICDMAER, 0U);
+
         if (rcar_i2c_dma_setup_transfer(p_instance_ctrl) != 0)
         {
             LogError(("ERROR: DMA write transfer setup failed\n"));
@@ -690,6 +693,9 @@ static int32_t RCar_I2C_ReadRegMap(i2c_instance_ctrl_t * p_instance_ctrl, uint32
     
     if (p_instance_ctrl->p_cfg->dma_single == true) 
     {
+        /* Reset to the initial value so a failed transfer does not affect the next transfer */
+        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICDMAER, 0U);
+
         if (rcar_i2c_dma_setup_transfer(p_instance_ctrl) != 0)
         {
             LogError(("ERROR: DMA read transfer setup failed\n"));
@@ -928,9 +934,9 @@ static void rcar_i2c_irq_recv(i2c_instance_ctrl_t *p_instance_ctrl, uint32_t msr
         val &= ~R_I2C_ESG_BIT;
         R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMCR, val);
 
-        /* Enable DMA transmit mode */
-        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICDMAER, 0x02); 
-        
+        /* Enable DMA receive mode */
+        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICDMAER, R_I2C_RMDMAE); 
+
         /* Clear MAT and MDR */
         val = R_I2C_PRV_RegRead32(i2c_base_addr + R_I2C_ICMSR) & 0x7f;
         val &= ~R_I2C_MAT_BIT;
