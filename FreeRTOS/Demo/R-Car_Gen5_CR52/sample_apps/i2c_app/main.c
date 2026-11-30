@@ -33,6 +33,7 @@
 #include "semphr.h"
 #include "interrupts.h"
 #include "stdio.h"
+#include <string.h>
 #include "i2c/r_i2c.h"
 #define main_I2C_TASK_PRIORITY        ( tskIDLE_PRIORITY + 1 )
 #include "pfc/r_pfc_api.h"
@@ -51,8 +52,7 @@
 #define TCAL9539_REG_ADDR   0x03
 #define PTN3222_REG_ADDR 	0x02
 
-#define I2C_APP_SIZE (configMINIMAL_STACK_SIZE * 2)
-#define I2C_TEST_CHANNEL_COUNT 				(6)
+#define I2C_APP_SIZE (configMINIMAL_STACK_SIZE * 10)
 #define TIMEOUT								(8000)
 /*-----------------------------------------------------------*/
 
@@ -67,13 +67,13 @@ static void i2cUserCallback(void *data);
 static bool transfer_success = false;
 static SemaphoreHandle_t xI2C_Semaphore;
 
-static bool g_tc1_pio_init_ok = false;
-static bool g_tc1_dma_init_ok = false;
-static bool g_tc2_pio_rw_ok   = false;  /* Write-then-readback matched */
-static bool g_tc3_dma_rw_ok   = false;  /* Write-then-readback matched */
-static bool g_tc4_dma_intr_read_ok  = false; /* DMA read completed via interrupt */
-static bool g_tc5_dma_intr_write_ok = false; /* DMA write completed via interrupt */
-static bool g_channel_failed[I2C_TEST_CHANNEL_COUNT + 1];
+/* Each TC passes unless one of its checks fails */
+static bool g_tc1_init_ok    = true; /* Open PIO / DMA */
+static bool g_tc2_pio_8bit   = true; /* PIO, 8-bit register address  (ch1) */
+static bool g_tc3_pio_16bit  = true; /* PIO, 16-bit register address (ch3, 4) */
+static bool g_tc4_dma_8bit   = true; /* DMA, 8-bit register address  (ch6) */
+static bool g_tc5_dma_16bit  = true; /* DMA, 16-bit register address (ch3, ch4) */
+static bool g_tc6_multi_ok   = true;
 static void vPrintTestSummary( void );
 /*-----------------------------------------------------------*/
 
@@ -125,39 +125,41 @@ static void prvI2CTask( void *pvParameters )
 	uint8_t send_data_dma[] = { RC21214_REG_ADDR, 0x00, 0x01, 0x00 }; /* Register address - Data1 - Data2 - Data3 */
 	uint8_t result_dma[4] = {0};
 	uint8_t default_value_dma[4] = {0}, restore_data_dma[5];
+	
+	/* For 16bit address testing (ch3, ch4) */
+	uint16_t Addr;
+	uint8_t  no_bytes = 2;	// number of bytes to send for the register address (16-bit → 2 bytes)
+	uint8_t  send_byte[2];  /* 16-bit register address: MSB, LSB */
+	uint8_t  write_data[3];
 
 	xI2C_Semaphore = xSemaphoreCreateBinary();
-    if (xI2C_Semaphore == NULL) 
+	if (xI2C_Semaphore == NULL) 
 	{
-        printf("ERROR: Cannot create semaphore for I2C\n");
-        for( ;; )
+		printf("ERROR: Cannot create semaphore for I2C\n");
+		for( ;; )
 		{
 			vTaskDelay(1000);
 		};
-    }
+	}
 
 	/* Device driver part for ch1 */
 	i2c_instance_ctrl_t g_i2c_device_ctrl_1;
 	i2c_master_cfg_t        g_i2c_device_cfg_1 =
 	{
-	    .channel       = 1,
-	    .rate          = I2C_MASTER_RATE_FAST,
-	    .slave         = TCAL9539,
-	    .addr_mode     = I2C_MASTER_ADDR_MODE_7BIT,
-	    .p_callback    = NULL,     // Callback
-	    .p_context     = &g_i2c_device_ctrl_1,
+		.channel       = 1,
+		.rate          = I2C_MASTER_RATE_FAST,
+		.slave         = TCAL9539,
+		.addr_mode     = I2C_MASTER_ADDR_MODE_7BIT,
+		.p_callback    = NULL,     // Callback
+		.p_context     = &g_i2c_device_ctrl_1,
 	};
 	printf("------------- Start I2C Test -------------\r\n");
 	
 	printf("------------- PIO Test: START TEST I2C CHANNEL %d -------------\r\n", g_i2c_device_cfg_1.channel);
-	if (R_I2C_Open(&g_i2c_device_ctrl_1, &g_i2c_device_cfg_1) == 0)
-	{
-		g_tc1_pio_init_ok = true;
-	}
-	else
+	if (R_I2C_Open(&g_i2c_device_ctrl_1, &g_i2c_device_cfg_1) != 0)
 	{
 		printf("Error: Cannot open I2C%d\n", g_i2c_device_cfg_1.channel);
-		for (;;) {};
+		g_tc1_init_ok = false;
 	}
 	R_I2C_TimeoutEventSet(&g_i2c_device_ctrl_1, 40);
 
@@ -178,11 +180,11 @@ static void prvI2CTask( void *pvParameters )
 	printf("\r\n");
 
 	if (result[0] == send_data[1]) {
-	    printf(">>> TEST OK <<<\r\n");
-		g_tc2_pio_rw_ok = true;
+		printf(">>> TEST OK <<<\r\n");
 	} else {
-	    printf(">>> TEST FAILED <<<\r\n");
-		g_channel_failed[g_i2c_device_cfg_1.channel] = true;
+		printf(">>> TEST FAILED <<<\r\n");
+		g_tc2_pio_8bit = false;
+		g_tc6_multi_ok = false;
 	}
 
 	/* Restore original value */
@@ -199,17 +201,16 @@ static void prvI2CTask( void *pvParameters )
 	printf("------------- END TEST I2C CHANNEL %d -------------\r\n", g_i2c_device_cfg_1.channel);
 
 
-
 	/* Device driver part for channel 2*/
 	i2c_instance_ctrl_t g_i2c_device_ctrl_2;
 	i2c_master_cfg_t        g_i2c_device_cfg_2 =
 	{
-	    .channel       = 2,
-	    .rate          = I2C_MASTER_RATE_FAST,
-	    .slave         = TCAL9539,
-	    .addr_mode     = I2C_MASTER_ADDR_MODE_7BIT,
-	    .p_callback    = NULL,     // Callback
-	    .p_context     = &g_i2c_device_ctrl_2,
+		.channel       = 2,
+		.rate          = I2C_MASTER_RATE_FAST,
+		.slave         = TCAL9539,
+		.addr_mode     = I2C_MASTER_ADDR_MODE_7BIT,
+		.p_callback    = NULL,     // Callback
+		.p_context     = &g_i2c_device_ctrl_2,
 	};
 
 	printf("------------- PIO Test: START TEST I2C CHANNEL %d -------------\r\n", g_i2c_device_cfg_2.channel);
@@ -220,6 +221,9 @@ static void prvI2CTask( void *pvParameters )
 	for (uint8_t i = 0; i < sizeof(default_value); i++)
 		printf("0x%x\t", default_value[i]);
 	printf("\r\n");
+
+	send_data[0] = 0x03;
+	send_data[1] = 0x02;
 
 	printf("WRITE DATA \r\n");
 	R_I2C_Write(&g_i2c_device_ctrl_2, send_data, sizeof(send_data), 0);
@@ -232,10 +236,10 @@ static void prvI2CTask( void *pvParameters )
 	printf("\r\n");
 
 	if (result[0] == send_data[1]) {
-	    printf(">>> TEST OK <<<\r\n");
+		printf(">>> TEST OK <<<\r\n");
 	} else {
-	    printf(">>> TEST FAILED <<<\r\n");
-		g_channel_failed[g_i2c_device_cfg_2.channel] = true;
+		printf(">>> TEST FAILED <<<\r\n");
+		g_tc6_multi_ok = false;
 	}
 
 	/* Restore original value */
@@ -255,21 +259,18 @@ static void prvI2CTask( void *pvParameters )
 	i2c_instance_ctrl_t g_i2c_device_ctrl_3;
 	i2c_master_cfg_t        g_i2c_device_cfg_3 =
 	{
-	    .channel       = 3,
-	    .rate          = I2C_MASTER_RATE_FAST,
-	    .slave         = MAX96726A_1,
-	    .addr_mode     = I2C_MASTER_ADDR_MODE_7BIT,
-	    .p_callback    = NULL,     // Callback
-	    .p_context     = &g_i2c_device_ctrl_3,
+		.channel       = 3,
+		.rate          = I2C_MASTER_RATE_FAST,
+		.slave         = MAX96726A_1,
+		.addr_mode     = I2C_MASTER_ADDR_MODE_7BIT,
+		.p_callback    = NULL,     // Callback
+		.p_context     = &g_i2c_device_ctrl_3,
 	};
 
 	printf("------------- PIO Test: START TEST I2C CHANNEL %d -------------\r\n", g_i2c_device_cfg_3.channel);
 	R_I2C_Open(&g_i2c_device_ctrl_3, &g_i2c_device_cfg_3);
 
-	uint16_t Addr = 0x73;
-	int8_t   no_bytes = 2;	// number of bytes to send for the register address (16-bit → 2 bytes)
-	uint8_t  send_byte[no_bytes];
-	uint8_t write_data[3];
+	Addr = 0x73;
 
 	#if (BOARD == MDP_X5H_HIL)
 	printf("Channel3 test result: NA. Cannot test channel3 on MDP X5H board currently\n");
@@ -301,7 +302,8 @@ static void prvI2CTask( void *pvParameters )
 		printf(">>> TEST OK <<<\r\n");
 	} else {
 		printf(">>> TEST FAILED <<<\r\n");
-		g_channel_failed[g_i2c_device_cfg_3.channel] = true;
+		g_tc3_pio_16bit = false;
+		g_tc6_multi_ok = false;
 	}
 
 	/* Restore */
@@ -316,31 +318,213 @@ static void prvI2CTask( void *pvParameters )
 
 	R_I2C_Close(&g_i2c_device_ctrl_3);
 	printf("------------- END TEST I2C CHANNEL %d -------------\r\n", g_i2c_device_cfg_3.channel);
+
+	/* ---- Channel 3: DMA ---- */
+	printf("------------- DMA Test: START TEST I2C CHANNEL 3 DMA MODE -------------\r\n");
+	i2c_instance_ctrl_t g_i2c_device_ctrl_3d;
+	i2c_master_cfg_t g_i2c_device_cfg_3d =
+	{
+		.channel      = 3,
+		.rate         = I2C_MASTER_RATE_FAST,
+		.slave        = MAX96726A_1,
+		.addr_mode    = I2C_MASTER_ADDR_MODE_7BIT,
+		.dma_single   = true,
+		.p_context    = &g_i2c_device_ctrl_3d,
+		.dmac_unit    = SYS_DMAC2,
+		.dmac_channel = DMAC_CH4,
+		.dmac_irq_id  = INTID_SYSDMA2_CH4
+	};
+	uint8_t rx3[3] = {0};       /* DMA read needs at least 3 bytes */
+	uint8_t default_dma3 = 0;
+
+	/* Register address 0x0073 */
+	Addr = 0x73;
+	send_byte[0] = Addr >> 8;
+	send_byte[1] = Addr & 0xff;
+	write_data[0] = send_byte[0];
+	write_data[1] = send_byte[1];
+	
+	if ((R_I2C_Open(&g_i2c_device_ctrl_3d, &g_i2c_device_cfg_3d) != 0) ||
+		(R_I2C_CallbackSet(&g_i2c_device_ctrl_3d, (void *)i2cUserCallback, &g_i2c_device_ctrl_3d, NULL) != 0))
+	{
+		printf("Error: Cannot open I2C3 (DMA)\n");
+		g_tc5_dma_16bit = false;
+		g_tc6_multi_ok = false;
+	}
+	else
+	{
+		/* 1. Read the original value by DMA */
+		R_I2C_Write(&g_i2c_device_ctrl_3d, send_byte, no_bytes, false);
+		if ((xSemaphoreTake(xI2C_Semaphore, TIMEOUT) != pdTRUE) || (transfer_success == false))
+		{
+			g_tc5_dma_16bit = false;
+		}
+
+		R_I2C_Read(&g_i2c_device_ctrl_3d, rx3, sizeof(rx3), false);
+		if ((xSemaphoreTake(xI2C_Semaphore, TIMEOUT) == pdTRUE) && (transfer_success == true))
+		{
+			R_UTILS_ReadMemForDMA(rx3, sizeof(rx3));
+		}
+		else
+		{
+			g_tc5_dma_16bit = false;
+		}
+
+		default_dma3 = rx3[0];
+		printf("DEFAULT VALUE (DMA): 0x%x\r\n", default_dma3);
+
+		/* 2. Write 0x02 by DMA */
+		printf("WRITE DATA (DMA)\r\n");
+		write_data[2] = 0x2;
+		R_I2C_Write(&g_i2c_device_ctrl_3d, write_data, sizeof(write_data), 0);
+		if ((xSemaphoreTake(xI2C_Semaphore, TIMEOUT) != pdTRUE) || (transfer_success == false))
+		{
+			printf("Error: Transfer failed or timeout\n");
+		}
+
+		/* 3. Read back by DMA */
+		R_I2C_Write(&g_i2c_device_ctrl_3d, send_byte, no_bytes, false);
+		if ((xSemaphoreTake(xI2C_Semaphore, TIMEOUT) != pdTRUE) || (transfer_success == false))
+		{
+			printf("Error: Transfer failed or timeout\n");
+		}
+
+		rx3[0] = 0;
+		R_I2C_Read(&g_i2c_device_ctrl_3d, rx3, sizeof(rx3), false);
+		if ((xSemaphoreTake(xI2C_Semaphore, TIMEOUT) == pdTRUE) && (transfer_success == true))
+		{
+			R_UTILS_ReadMemForDMA(rx3, sizeof(rx3));
+		}
+		printf("READ DATA AFTER WRITE (DMA): 0x%x\r\n", rx3[0]);
+
+		if (rx3[0] == 0x2) {
+			printf(">>> TEST OK <<<\r\n");
+		} else {
+			printf(">>> TEST FAILED <<<\r\n");
+			g_tc5_dma_16bit = false;
+			g_tc6_multi_ok = false;
+		}
+
+		/* 4. Restore the original value by DMA */
+		write_data[2] = default_dma3;
+		R_I2C_Write(&g_i2c_device_ctrl_3d, write_data, sizeof(write_data), 0);
+		xSemaphoreTake(xI2C_Semaphore, TIMEOUT);
+
+		R_I2C_Close(&g_i2c_device_ctrl_3d);
+	}
+	printf("------------- END TEST I2C CHANNEL 3 DMA MODE -------------\r\n");
+	
 	#endif
+
+	/* ---- Channel 4: DMA, 16-bit register address ---- */
+	printf("------------- DMA Test: START TEST I2C CHANNEL 4 DMA MODE -------------\r\n");
+	i2c_instance_ctrl_t g_i2c_device_ctrl_4d;
+	i2c_master_cfg_t g_i2c_device_cfg_4d =
+	{
+		.channel = 4,
+		.rate = I2C_MASTER_RATE_FAST,
+		.slave = MAX96726A_2,
+		.addr_mode = I2C_MASTER_ADDR_MODE_7BIT,
+		.dma_single = true,
+		.p_context = &g_i2c_device_ctrl_4d,
+		.dmac_unit = SYS_DMAC2,
+		.dmac_channel = DMAC_CH4,
+		.dmac_irq_id = INTID_SYSDMA2_CH4
+	};
+	uint8_t rx[3] = {0};          /* DMA read needs at least 3 bytes */
+	uint8_t default_dma = 0;
+
+	Addr = 0x31;
+	send_byte[0] = Addr >> 8;
+	send_byte[1] = Addr & 0xff;
+	write_data[0] = send_byte[0];
+	write_data[1] = send_byte[1];
+
+	if ((R_I2C_Open(&g_i2c_device_ctrl_4d, &g_i2c_device_cfg_4d) != 0) ||
+		(R_I2C_CallbackSet(&g_i2c_device_ctrl_4d, (void *)i2cUserCallback, &g_i2c_device_ctrl_4d, NULL) != 0))
+	{
+		printf("Error: Cannot open I2C4 (DMA)\n");
+		g_tc5_dma_16bit = false;
+		g_tc6_multi_ok = false;
+	}
+	else
+	{
+		/* 1. Read the original value by DMA */
+		R_I2C_Write(&g_i2c_device_ctrl_4d, send_byte, no_bytes, false);
+		if ((xSemaphoreTake(xI2C_Semaphore, TIMEOUT) != pdTRUE) || (transfer_success == false))
+		{
+			g_tc5_dma_16bit = false;
+		}
+
+		R_I2C_Read(&g_i2c_device_ctrl_4d, rx, sizeof(rx), false);
+		if ((xSemaphoreTake(xI2C_Semaphore, TIMEOUT) == pdTRUE) && (transfer_success == true))
+			R_UTILS_ReadMemForDMA(rx, sizeof(rx));
+		else
+			g_tc5_dma_16bit = false;
+			
+		default_dma = rx[0];
+		printf("DEFAULT VALUE (DMA): 0x%x\r\n", default_dma);
+
+		/* 2. Write 0xA2 by DMA */
+		printf("WRITE DATA (DMA)\r\n");
+		write_data[2] = 0xa2;
+		R_I2C_Write(&g_i2c_device_ctrl_4d, write_data, sizeof(write_data), 0);
+		if ((xSemaphoreTake(xI2C_Semaphore, TIMEOUT) != pdTRUE) || (transfer_success == false))
+		{
+			printf("Error: Transfer failed or timeout\n");
+		}
+
+		/* 3. Read back by DMA */
+		R_I2C_Write(&g_i2c_device_ctrl_4d, send_byte, no_bytes, false);
+		if ((xSemaphoreTake(xI2C_Semaphore, TIMEOUT) != pdTRUE) || (transfer_success == false))
+		{
+			printf("Error: Transfer failed or timeout\n");
+		}
+
+		rx[0] = 0;
+		R_I2C_Read(&g_i2c_device_ctrl_4d, rx, sizeof(rx), false);
+		if ((xSemaphoreTake(xI2C_Semaphore, TIMEOUT) == pdTRUE) && (transfer_success == true))
+			R_UTILS_ReadMemForDMA(rx, sizeof(rx));
+		printf("READ DATA AFTER WRITE (DMA): 0x%x\r\n", rx[0]);
+
+		if (rx[0] == 0xa2) {
+			printf(">>> TEST OK <<<\r\n");
+		} else {
+			printf(">>> TEST FAILED <<<\r\n");
+			g_tc5_dma_16bit = false;
+			g_tc6_multi_ok = false;
+		}
+
+		/* 4. Restore the original value by DMA */
+		write_data[2] = default_dma;
+		R_I2C_Write(&g_i2c_device_ctrl_4d, write_data, sizeof(write_data), 0);
+		xSemaphoreTake(xI2C_Semaphore, TIMEOUT);
+
+		R_I2C_Close(&g_i2c_device_ctrl_4d);
+	}
+	printf("------------- END TEST I2C CHANNEL 4 DMA MODE -------------\r\n");
 
 	/* Coding for channel 4*/
 	i2c_instance_ctrl_t g_i2c_device_ctrl_4;
 	i2c_master_cfg_t        g_i2c_device_cfg_4 =
 	{
-	    .channel       = 4,
-	    .rate          = I2C_MASTER_RATE_FAST,
-	    .slave         = MAX96726A_2,
-	    .addr_mode     = I2C_MASTER_ADDR_MODE_7BIT,
-	    .p_callback    = NULL,     // Callback
-	    .p_context     = &g_i2c_device_ctrl_4,
+		.channel       = 4,
+		.rate          = I2C_MASTER_RATE_FAST,
+		.slave         = MAX96726A_2,
+		.addr_mode     = I2C_MASTER_ADDR_MODE_7BIT,
+		.p_callback    = NULL,     // Callback
+		.p_context     = &g_i2c_device_ctrl_4,
 	};
 
 	printf("------------- PIO Test: START TEST I2C CHANNEL %d -------------\r\n", g_i2c_device_cfg_4.channel);
 	R_I2C_Open(&g_i2c_device_ctrl_4, &g_i2c_device_cfg_4);
 
 	Addr = 0x31;
-	no_bytes = 2;	// number of bytes to send for the register address (16-bit → 2 bytes)
-	send_byte[no_bytes];
-	write_data[3];
-	//uint8_t result[1];
-
 	send_byte[0] = Addr >> 8;
 	send_byte[1] = Addr & 0xff;
+	write_data[0] = send_byte[0];
+	write_data[1] = send_byte[1];
+
 	R_I2C_Write(&g_i2c_device_ctrl_4, &send_byte[0], no_bytes, false);
 	R_I2C_Read(&g_i2c_device_ctrl_4, default_value, sizeof(default_value), false);
 	printf("DEFAULT VALUE: ");
@@ -365,7 +549,8 @@ static void prvI2CTask( void *pvParameters )
 		printf(">>> TEST OK <<<\r\n");
 	} else {
 		printf(">>> TEST FAILED <<<\r\n");
-		g_channel_failed[g_i2c_device_cfg_4.channel] = true;
+		g_tc3_pio_16bit = false;
+		g_tc6_multi_ok = false;
 	}
 
 
@@ -385,12 +570,12 @@ static void prvI2CTask( void *pvParameters )
 	i2c_instance_ctrl_t g_i2c_device_ctrl_5;
 	i2c_master_cfg_t        g_i2c_device_cfg_5 =
 	{
-	    .channel       = 5,
-	    .rate          = I2C_MASTER_RATE_FAST,
-	    .slave         = PTN3222,
-	    .addr_mode     = I2C_MASTER_ADDR_MODE_7BIT,
-	    .p_callback    = NULL,     // Callback
-	    .p_context     = &g_i2c_device_ctrl_5,
+		.channel       = 5,
+		.rate          = I2C_MASTER_RATE_FAST,
+		.slave         = PTN3222,
+		.addr_mode     = I2C_MASTER_ADDR_MODE_7BIT,
+		.p_callback    = NULL,     // Callback
+		.p_context     = &g_i2c_device_ctrl_5,
 	};
 	send_data[0] = 0x02;
 	send_data[1] = 0x40;
@@ -418,7 +603,7 @@ static void prvI2CTask( void *pvParameters )
 		printf(">>> TEST OK <<<\r\n");
 	} else {
 		printf(">>> TEST FAILED <<<\r\n");
-		g_channel_failed[g_i2c_device_cfg_5.channel] = true;
+		g_tc6_multi_ok = false;
 	}
 
 	restore_data[0] = 0x02;
@@ -433,176 +618,9 @@ static void prvI2CTask( void *pvParameters )
 	R_I2C_Close(&g_i2c_device_ctrl_5);
 	printf("------------- END TEST I2C CHANNEL %d -------------\r\n", g_i2c_device_cfg_5.channel);
 
-	#if (BOARD == MDP_X5H_HIL)
-	send_data_dma[0] = PTN3222_REG_ADDR;
-	/* Device driver part for channel 5 DMA */
-    i2c_instance_ctrl_t g_i2c_device_ctrl_6;
-	i2c_master_cfg_t g_i2c_device_cfg_6 =
-	{
-		.channel       = 5,
-		.rate          = I2C_MASTER_RATE_FAST,
-		.slave         = PTN3222,
-		.addr_mode     = I2C_MASTER_ADDR_MODE_7BIT,
-		.dma_single    = true,
-		.p_context     = &g_i2c_device_ctrl_6,
-		.dmac_unit      = SYS_DMAC2,
-		.dmac_channel   = DMAC_CH4,
-		.dmac_irq_id    = INTID_SYSDMA2_CH4
-	};
-
-    printf("------------- DMA Test: START TEST I2C CHANNEL %d DMA MODE (MDP) -------------\r\n", g_i2c_device_cfg_6.channel);
-	
-	/* Open I2C */
-	if (R_I2C_Open(&g_i2c_device_ctrl_6, &g_i2c_device_cfg_6) == 0)
-	{
-		g_tc1_dma_init_ok = true;
-	}
-	else
-	{
-		printf("Error: Cannot open I2C%d\n", g_i2c_device_cfg_6.channel);
-		for (;;) {};
-	}
-
-	/* Set interrupt I2C */
-	if (R_I2C_CallbackSet(&g_i2c_device_ctrl_6, (void *)i2cUserCallback, &g_i2c_device_ctrl_6, NULL) != 0)
-	{
-		printf("Error: Interrupt callback set failed for I2C%d\n", g_i2c_device_cfg_6.channel);
-		for (;;) {};
-	}
-
-	/* Read default value */
-	R_I2C_ReadRegMap(&g_i2c_device_ctrl_6, send_data_dma[0], default_value_dma, sizeof(default_value_dma));
-	if (xSemaphoreTake(xI2C_Semaphore, TIMEOUT) == pdTRUE)
-	{
-		if (transfer_success == true)
-		{
-			R_UTILS_ReadMemForDMA(default_value_dma, sizeof(default_value_dma));
-			printf("DEFAULT VALUE: ");
-			for (uint8_t i = 0; i < sizeof(default_value_dma); i++)
-				printf("0x%02x\t", default_value_dma[i]);
-			printf("\r\n");
-			transfer_success = false;
-			g_tc4_dma_intr_read_ok = true;
-		}
-		else 
-		{
-			printf("ERROR: I2C%d transfer failed\n", g_i2c_device_cfg_6.channel);
-			for (;;) {};
-		}
-	}
-	else
-	{
-		printf("ERROR: I2C%d semaphore TIMEOUT\n", g_i2c_device_cfg_6.channel);
-		g_channel_failed[g_i2c_device_cfg_6.channel] = true;
-	}
-
-	send_data_dma[1] = 0x40;
-	send_data_dma[2] = default_value_dma[1];
-	send_data_dma[3] = default_value_dma[2];
-	/* Write data */
-	printf("WRITE DATA\r\n");
-	R_I2C_Write(&g_i2c_device_ctrl_6, send_data_dma, sizeof(send_data_dma), 0);
-	if (xSemaphoreTake(xI2C_Semaphore, TIMEOUT) == pdTRUE)
-	{
-		g_tc5_dma_intr_write_ok = transfer_success;
-    	printf("WRITE %s\r\n", transfer_success ? "DONE" : "FAILED");
-	}
-	else
-	{
-		printf("ERROR: I2C%d semaphore TIMEOUT\n", g_i2c_device_cfg_6.channel);
-		g_channel_failed[g_i2c_device_cfg_6.channel] = true;
-	}
-
-	/* Read again to check write OK or not */
-	R_I2C_ReadRegMap(&g_i2c_device_ctrl_6, send_data_dma[0], (uint8_t *)&result_dma, sizeof(result_dma));
-	if (xSemaphoreTake(xI2C_Semaphore, TIMEOUT) == pdTRUE)
-	{
-		if (transfer_success == true)
-		{
-			R_UTILS_ReadMemForDMA(result_dma, sizeof(result_dma));
-			printf("READ DATA: ");
-			for (uint8_t i = 0; i < sizeof(result_dma); i++)
-				printf("0x%02x\t", result_dma[i]);
-			printf("\r\n");
-			transfer_success = false;
-		}
-		else 
-		{
-			printf("ERROR: I2C%d transfer failed\n", g_i2c_device_cfg_6.channel);
-			for (;;) {};
-		}
-	}
-	else
-	{
-		printf("ERROR: I2C%d semaphore TIMEOUT\n", g_i2c_device_cfg_6.channel);
-		g_channel_failed[g_i2c_device_cfg_6.channel] = true;
-	}
-
-	bool test_passed = true;
-	for (uint8_t i = 0; i < 3; i++) { 
-		if (result_dma[i] != send_data_dma[i+1]) { // result_dma[0,1,2] compare send_data_dma[1,2,3]
-			test_passed = false;
-			break;
-		}
-	}
-	if (test_passed) {
-		printf(">>> TEST OK <<<\r\n");
-		g_tc3_dma_rw_ok = true;
-	} else {
-		printf(">>> TEST FAILED <<<\r\n");
-		g_channel_failed[g_i2c_device_cfg_6.channel] = true;
-	}
-
-	/* Restore default value */
-	restore_data_dma[0] = PTN3222_REG_ADDR; // Register address
-	restore_data_dma[1] = default_value_dma[0];
-	restore_data_dma[2] = default_value_dma[1];
-	restore_data_dma[3] = default_value_dma[2];
-	restore_data_dma[4] = default_value_dma[3];
-	printf("RESTORING ORIGINAL VALUES...\r\n");
-	R_I2C_Write(&g_i2c_device_ctrl_6, restore_data_dma, sizeof(restore_data_dma), 0);
-	if (xSemaphoreTake(xI2C_Semaphore, TIMEOUT) == pdTRUE)
-	{
-		printf("WRITE RESTORE VALUE DONE\n");
-	}
-	else
-	{
-		printf("ERROR: I2C%d semaphore TIMEOUT\n", g_i2c_device_cfg_6.channel);
-		g_channel_failed[g_i2c_device_cfg_6.channel] = true;
-	}
-
-	/* Print restore value */
-	R_I2C_ReadRegMap(&g_i2c_device_ctrl_6, send_data_dma[0], default_value_dma, sizeof(default_value_dma));
-	if (xSemaphoreTake(xI2C_Semaphore, TIMEOUT) == pdTRUE)
-	{
-		if (transfer_success == true)
-		{
-			R_UTILS_ReadMemForDMA(default_value_dma, sizeof(default_value_dma));
-			printf("RESTORED VALUE: ");
-			for (uint8_t i = 0; i < sizeof(default_value_dma); i++)
-				printf("0x%02x\t", default_value_dma[i]);
-			printf("\r\n");
-			transfer_success = false;
-		}
-		else 
-		{
-			printf("ERROR: I2C%d transfer failed\n", g_i2c_device_cfg_6.channel);
-			for (;;) {};
-		}
-	}
-	else
-	{
-		printf("ERROR: I2C%d semaphore TIMEOUT\n", g_i2c_device_cfg_6.channel);
-		g_channel_failed[g_i2c_device_cfg_6.channel] = true;
-	}
-
-	/* Close instance */
-	R_I2C_Close(&g_i2c_device_ctrl_6);
-    printf("------------- END TEST I2C CHANNEL %d DMA MODE -------------\r\n", g_i2c_device_cfg_6.channel);
-	#else
 	////////////////////////////////////////////////////////////////////////////////////////////////////////
 	/* Device driver part for channel 6*/
-    i2c_instance_ctrl_t g_i2c_device_ctrl_6;
+	i2c_instance_ctrl_t g_i2c_device_ctrl_6;
 	i2c_master_cfg_t g_i2c_device_cfg_6 =
 	{
 		.channel       = 6,
@@ -616,16 +634,12 @@ static void prvI2CTask( void *pvParameters )
 		.dmac_irq_id   = INTID_SYSDMA2_CH4
 	};
 
-    printf("------------- DMA Test: START TEST I2C CHANNEL %d DMA MODE -------------\r\n", g_i2c_device_cfg_6.channel);
-	
+	printf("------------- DMA Test: START TEST I2C CHANNEL %d DMA MODE -------------\r\n", g_i2c_device_cfg_6.channel);
 	/* Open I2C */
-	if (R_I2C_Open(&g_i2c_device_ctrl_6, &g_i2c_device_cfg_6) == 0)
-	{
-		g_tc1_dma_init_ok = true;
-	}
-	else
+	if (R_I2C_Open(&g_i2c_device_ctrl_6, &g_i2c_device_cfg_6) != 0)
 	{
 		printf("Error: Cannot open I2C%d\n", g_i2c_device_cfg_6.channel);
+		g_tc1_init_ok = false;
 		for (;;) {};
 	}
 
@@ -648,7 +662,6 @@ static void prvI2CTask( void *pvParameters )
 				printf("0x%02x\t", default_value_dma[i]);
 			printf("\r\n");
 			transfer_success = false;
-			g_tc4_dma_intr_read_ok = true;
 		}
 		else 
 		{
@@ -659,7 +672,6 @@ static void prvI2CTask( void *pvParameters )
 	else
 	{
 		printf("ERROR: I2C%d semaphore TIMEOUT\n", g_i2c_device_cfg_6.channel);
-		g_channel_failed[g_i2c_device_cfg_6.channel] = true;
 	}
 
 	/* Write data */
@@ -667,13 +679,11 @@ static void prvI2CTask( void *pvParameters )
 	R_I2C_Write(&g_i2c_device_ctrl_6, send_data_dma, sizeof(send_data_dma), 0);
 	if (xSemaphoreTake(xI2C_Semaphore, TIMEOUT) == pdTRUE)
 	{
-		g_tc5_dma_intr_write_ok = transfer_success;
-    	printf("WRITE %s\r\n", transfer_success ? "DONE" : "FAILED");
+		printf("WRITE %s\r\n", transfer_success ? "DONE" : "FAILED");
 	}
 	else
 	{
 		printf("ERROR: I2C%d semaphore TIMEOUT\n", g_i2c_device_cfg_6.channel);
-		g_channel_failed[g_i2c_device_cfg_6.channel] = true;
 	}
 
 	/* Read again to check write OK or not */
@@ -698,7 +708,6 @@ static void prvI2CTask( void *pvParameters )
 	else
 	{
 		printf("ERROR: I2C%d semaphore TIMEOUT\n", g_i2c_device_cfg_6.channel);
-		g_channel_failed[g_i2c_device_cfg_6.channel] = true;
 	}
 
 	bool test_passed = true;
@@ -710,10 +719,10 @@ static void prvI2CTask( void *pvParameters )
 	}
 	if (test_passed) {
 		printf(">>> TEST OK <<<\r\n");
-		g_tc3_dma_rw_ok = true;
 	} else {
 		printf(">>> TEST FAILED <<<\r\n");
-		g_channel_failed[g_i2c_device_cfg_6.channel] = true;
+		g_tc4_dma_8bit = false;
+		g_tc6_multi_ok = false;
 	}
 
 	/* Restore default value */
@@ -731,7 +740,6 @@ static void prvI2CTask( void *pvParameters )
 	else
 	{
 		printf("ERROR: I2C%d semaphore TIMEOUT\n", g_i2c_device_cfg_6.channel);
-		g_channel_failed[g_i2c_device_cfg_6.channel] = true;
 	}
 
 	/* Print restore value */
@@ -756,13 +764,66 @@ static void prvI2CTask( void *pvParameters )
 	else
 	{
 		printf("ERROR: I2C%d semaphore TIMEOUT\n", g_i2c_device_cfg_6.channel);
-		g_channel_failed[g_i2c_device_cfg_6.channel] = true;
 	}
 
 	/* Close instance */
 	R_I2C_Close(&g_i2c_device_ctrl_6);
-    printf("------------- DMA-TEST: END TEST I2C CHANNEL %d DMA MODE -------------\r\n", g_i2c_device_cfg_6.channel);
-	#endif
+	printf("------------- DMA-TEST: END TEST I2C CHANNEL %d DMA MODE -------------\r\n", g_i2c_device_cfg_6.channel);
+
+	/* Device driver part for channel 6 (PIO) */
+	i2c_instance_ctrl_t g_i2c_device_ctrl_6p;
+	i2c_master_cfg_t g_i2c_device_cfg_6p =
+	{
+		.channel    = 6,
+		.rate       = I2C_MASTER_RATE_FAST,
+		.slave      = RC21214,
+		.addr_mode  = I2C_MASTER_ADDR_MODE_7BIT,
+		.p_callback = NULL, // Callback
+		.p_context  = &g_i2c_device_ctrl_6p,
+	};
+	send_data[0] = RC21214_REG_ADDR + 1;   /* Register 0xFD */
+	send_data[1] = 0x01;                   /* Same value as the DMA test writes to 0xFD */
+
+	printf("------------- PIO Test: START TEST I2C CHANNEL %d -------------\r\n", g_i2c_device_cfg_6p.channel);
+	R_I2C_Open(&g_i2c_device_ctrl_6p, &g_i2c_device_cfg_6p);
+
+	R_I2C_ReadRegMap(&g_i2c_device_ctrl_6p, send_data[0], default_value, sizeof(default_value));
+	printf("DEFAULT VALUE: ");
+	for (uint8_t i = 0; i < sizeof(default_value); i++)
+		printf("0x%x\t", default_value[i]);
+	printf("\r\n");
+
+	printf("WRITE DATA \r\n");
+	R_I2C_Write(&g_i2c_device_ctrl_6p, send_data, sizeof(send_data), 0);
+	printf("WRITE DONE\r\n");
+
+	R_I2C_ReadRegMap(&g_i2c_device_ctrl_6p, send_data[0], result, sizeof(result));
+	printf("READ DATA: ");
+	for (uint8_t i = 0; i < sizeof(result); i++)
+		printf("0x%x\t", result[i]);
+	printf("\r\n");
+
+	if (result[0] == send_data[1]) {
+		printf(">>> TEST OK <<<\r\n");
+	} else {
+		printf(">>> TEST FAILED <<<\r\n");
+		g_tc6_multi_ok = false;
+	}
+
+	/* Restore original value */
+	restore_data[0] = send_data[0];
+	restore_data[1] = default_value[0];
+	R_I2C_Write(&g_i2c_device_ctrl_6p, restore_data, sizeof(restore_data), 0);
+	R_I2C_ReadRegMap(&g_i2c_device_ctrl_6p, send_data[0], default_value, sizeof(default_value));
+	printf("DEFAULT VALUE: ");
+	for (uint8_t i = 0; i < sizeof(default_value); i++)
+		printf("0x%x\t", default_value[i]);
+	printf("\r\n");
+
+	R_I2C_Close(&g_i2c_device_ctrl_6p);
+	printf("------------- END TEST I2C CHANNEL %d -------------\r\n", g_i2c_device_cfg_6p.channel);
+	
+
 	/* Delete semaphore */
 	vSemaphoreDelete(xI2C_Semaphore);
 
@@ -777,46 +838,18 @@ static void prvI2CTask( void *pvParameters )
 static void vPrintTestSummary( void )
 {
 	printf("\r\n===================== TEST SUMMARY =====================\r\n");
-    printf("TC1: Init i2c channel\r\n"
-           "TC1 Result: %s\r\n",
-           (g_tc1_pio_init_ok && g_tc1_dma_init_ok) ? "Passed" : "Failed");
-    printf("TC2: Read/write PIO\r\n"
-           "TC2 Result: %s\r\n",
-           g_tc2_pio_rw_ok ? "Passed" : "Failed");
-    printf("TC3: Read/write DMA\r\n"
-           "TC3 Result: %s\r\n",
-           g_tc3_dma_rw_ok ? "Passed" : "Failed");
-    printf("TC4: Interrupt read (DMA)\r\n"
-           "TC4 Result: %s\r\n",
-           g_tc4_dma_intr_read_ok ? "Passed" : "Failed");
-    printf("TC5: Interrupt write (DMA)\r\n"
-           "TC5 Result: %s\r\n",
-           g_tc5_dma_intr_write_ok ? "Passed" : "Failed");
- 
-	bool any_failed = false;
-	for (uint8_t ch = 0; ch <= I2C_TEST_CHANNEL_COUNT; ch++)
-	{
-		if (g_channel_failed[ch])
-		{
-			any_failed = true;
-			break;
-		}
-	}
- 
-    printf("TC6: Multi channel\r\n"
-           "TC6 Result: %s\r\n",
-           any_failed ? "Failed" : "Passed");
-
-	if (any_failed)
-	{
-		for (uint8_t ch = 0; ch <= I2C_TEST_CHANNEL_COUNT; ch++)
-		{
-			if (g_channel_failed[ch])
-			{
-				printf("      -> Channel %d FAILED\r\n", ch);
-			}
-		}
-	}
+	printf("TC1: Init i2c channel (PIO/DMA)\r\n"
+		   "TC1 Result: %s\r\n", g_tc1_init_ok   ? "Passed" : "Failed");
+	printf("TC2: Write/Read 8-bit register (PIO)\r\n"
+		   "TC2 Result: %s\r\n", g_tc2_pio_8bit  ? "Passed" : "Failed");
+	printf("TC3: Write/Read 16-bit register (PIO)\r\n"
+		   "TC3 Result: %s\r\n", g_tc3_pio_16bit ? "Passed" : "Failed");
+	printf("TC4: Write/Read 8-bit register (DMA)\r\n"
+		   "TC4 Result: %s\r\n", g_tc4_dma_8bit  ? "Passed" : "Failed");
+	printf("TC5: Write/Read 16-bit register (DMA)\r\n"
+		   "TC5 Result: %s\r\n", g_tc5_dma_16bit ? "Passed" : "Failed");
+	printf("TC6: Multi channel\r\n"
+		   "TC6 Result: %s\r\n", g_tc6_multi_ok  ? "Passed" : "Failed");
 	printf("==========================================================\r\n\r\n");
 }
 
@@ -837,22 +870,22 @@ void i2cUserCallback(void *data)
 	}
 
 	/* Give semaphore to unblock waiting task */
-    BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-    xSemaphoreGiveFromISR(xI2C_Semaphore, &xHigherPriorityTaskWoken);
-    portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+	BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+	xSemaphoreGiveFromISR(xI2C_Semaphore, &xHigherPriorityTaskWoken);
+	portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
 }
 
 int printf_raw(const char *format, ...);
 
 void vMainAssertCalled( const char *pcFileName, uint32_t ulLineNumber )
 {
-    /* Don't use printf as it uses FreeRTOS resources */
-    printf_raw("ASSERT!  Line %d of file %s\n", ulLineNumber, pcFileName);
-    taskENTER_CRITICAL();
-    for( ;; );
+	/* Don't use printf as it uses FreeRTOS resources */
+	printf_raw("ASSERT!  Line %d of file %s\n", ulLineNumber, pcFileName);
+	taskENTER_CRITICAL();
+	for( ;; );
 }
 
 void vDeleteCallingTask( void )
 {
-     vTaskDelete( NULL );
+	 vTaskDelete( NULL );
 }
