@@ -51,6 +51,10 @@ static void rcar_i2c_dma_callback(void *p_context);
 static int  rcar_i2c_dma_setup_transfer(i2c_instance_ctrl_t *p_instance_ctrl);
 static int  rcar_i2c_dma_deinit(i2c_instance_ctrl_t * p_instance_ctrl);
 static void rcar_i2c_dma_free(i2c_instance_ctrl_t * p_instance_ctrl);
+static bool rcar_i2c_use_dma(i2c_instance_ctrl_t *p_instance_ctrl, uint32_t bytes, uint32_t min_bytes);
+static void rcar_i2c_pio_irq_mask(i2c_instance_ctrl_t *p_instance_ctrl);
+static int  rcar_i2c_pio_irq_restore(i2c_instance_ctrl_t *p_instance_ctrl);
+
 
 /* Interrupt functions */
 static void rcar_i2c_isr(void * const p_context);
@@ -63,7 +67,7 @@ static int  rcar_i2c_irq_handler(i2c_instance_ctrl_t *p_instance_ctrl);
 static int      RCar_I2C_Init(i2c_instance_ctrl_t *p_instance_ctrl);
 static int      RCar_I2C_Close(i2c_instance_ctrl_t *p_instance_ctrl);
 static int32_t  RCar_I2C_Write(i2c_instance_ctrl_t *p_instance_ctrl, uint8_t *Bytes, uint32_t NumBytes);
-static int32_t  RCar_I2C_Read(r_i2c_Unit_t Unit, uint32_t SlaveAddr, uint8_t *Bytes, uint32_t NumBytes, uint64_t event_timeout_counts);
+static int32_t  RCar_I2C_Read(i2c_instance_ctrl_t *p_instance_ctrl, uint32_t SlaveAddr, uint8_t *Bytes, uint32_t NumBytes, uint64_t event_timeout_counts);
 static int32_t  RCar_I2C_ReadRegMap(i2c_instance_ctrl_t *p_instance_ctrl, uint32_t SlaveReg, uint8_t *Bytes, uint32_t NumBytes);
 static int      RCar_I2C_InterruptSetUp(r_i2c_Unit_t Unit, IrqHandlerFn handler, void *ctx);
 
@@ -99,13 +103,19 @@ int R_I2C_Open(i2c_master_ctrl_t * const p_ctrl, i2c_master_cfg_t const * const 
     p_instance_ctrl->restart   = false;
     p_instance_ctrl->err       = false;
     p_instance_ctrl->restarted = false;
-    p_instance_ctrl->open      = I2C_OPEN;
+    p_instance_ctrl->open      = 0U;
     p_instance_ctrl->event_timeout_counts = R_I2C_EVENT_TIMEOUT_COUNT_FOR_50MS;
     /* For DMA only */
     p_instance_ctrl->p_dmac_handle_irq = NULL;
 
     int ret = RCar_I2C_Init(p_instance_ctrl);
-    return ret;
+    if (ret != 0)
+    {
+        return ret;
+    }
+
+    p_instance_ctrl->open = I2C_OPEN;
+    return 0;
 }
 
 int R_I2C_Close(i2c_master_ctrl_t * const p_ctrl) 
@@ -138,10 +148,25 @@ int R_I2C_Read(i2c_master_ctrl_t * const p_ctrl,
                          uint32_t const            bytes,
                          bool const                restart) 
 {
-    int result = -1;
     (void) restart; // unused parameter.
+    int ret;
     i2c_instance_ctrl_t * p_instance_ctrl = (i2c_instance_ctrl_t *) p_ctrl;
-    return RCar_I2C_Read(p_instance_ctrl->p_cfg->channel, p_instance_ctrl->p_cfg->slave, p_dest, bytes, p_instance_ctrl->event_timeout_counts);
+
+    if (rcar_i2c_use_dma(p_instance_ctrl, bytes, I2C_DMA_MIN_READ_BYTES))
+    {
+        p_instance_ctrl->read = true;
+        p_instance_ctrl->dma_read_done = false;
+        p_instance_ctrl->dma_final_phase_read = false;
+        return RCar_I2C_Read(p_instance_ctrl, p_instance_ctrl->p_cfg->slave, p_dest, bytes, p_instance_ctrl->event_timeout_counts);
+    }
+
+    rcar_i2c_pio_irq_mask(p_instance_ctrl);
+    ret = RCar_I2C_Read(p_instance_ctrl, p_instance_ctrl->p_cfg->slave, p_dest, bytes, p_instance_ctrl->event_timeout_counts);
+    if (rcar_i2c_pio_irq_restore(p_instance_ctrl) != 0)
+    {
+        ret = -1;
+    }
+    return ret;
 }
 
 int R_I2C_ReadRegMap(i2c_master_ctrl_t * const p_ctrl,
@@ -149,15 +174,24 @@ int R_I2C_ReadRegMap(i2c_master_ctrl_t * const p_ctrl,
                     uint8_t * const           p_dest,
                     uint32_t const            bytes) 
 {
+    int ret;
     i2c_instance_ctrl_t * p_instance_ctrl = (i2c_instance_ctrl_t *) p_ctrl;
-    if (p_instance_ctrl->p_cfg->dma_single == true)
+
+    if (rcar_i2c_use_dma(p_instance_ctrl, bytes, I2C_DMA_MIN_READ_BYTES))
     {
         p_instance_ctrl->read = true;
         p_instance_ctrl->dma_read_done = false;
         p_instance_ctrl->dma_final_phase_read = false;
+        return RCar_I2C_ReadRegMap(p_instance_ctrl, slave_reg, p_dest, bytes);
     }
 
-    return RCar_I2C_ReadRegMap(p_instance_ctrl, slave_reg, p_dest, bytes);
+    rcar_i2c_pio_irq_mask(p_instance_ctrl);
+    ret = RCar_I2C_ReadRegMap(p_instance_ctrl, slave_reg, p_dest, bytes);
+    if (rcar_i2c_pio_irq_restore(p_instance_ctrl) != 0)
+    {
+        ret = -1;
+    }
+    return ret;
 }
 
 int R_I2C_Write(i2c_master_ctrl_t * const p_ctrl,
@@ -166,14 +200,23 @@ int R_I2C_Write(i2c_master_ctrl_t * const p_ctrl,
                 bool const                restart) 
 {
     (void) restart;
+    int ret;
+
     i2c_instance_ctrl_t * p_instance_ctrl = (i2c_instance_ctrl_t *) p_ctrl;
-    if (p_instance_ctrl->p_cfg->dma_single == true)
+    if (rcar_i2c_use_dma(p_instance_ctrl, bytes, I2C_DMA_MIN_WRITE_BYTES))
     {
         p_instance_ctrl->read = false;
         p_instance_ctrl->dma_write_done = false;
+        return RCar_I2C_Write(p_instance_ctrl, p_src, bytes);
     }
     
-    return RCar_I2C_Write(p_instance_ctrl, p_src, bytes);
+    rcar_i2c_pio_irq_mask(p_instance_ctrl);
+    ret = RCar_I2C_Write(p_instance_ctrl, p_src, bytes);
+    if (rcar_i2c_pio_irq_restore(p_instance_ctrl) != 0)
+    {
+        ret = -1;
+    }
+    return ret;
 }
 
 int R_I2C_Abort(i2c_master_ctrl_t * const p_ctrl) 
@@ -519,16 +562,23 @@ static int32_t RCar_I2C_Write(i2c_instance_ctrl_t * p_instance_ctrl, uint8_t * B
     uint32_t SlaveAddr = p_instance_ctrl->p_cfg->slave;
     p_instance_ctrl->p_buff = Bytes;
     p_instance_ctrl->total = NumBytes;
+    p_instance_ctrl->err   = false;
     uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(Unit);
     uint32_t val;
     int r;
     uint64_t start;
 
+    if (NumBytes == 0U)
+    {
+        LogError(("ERROR (%s): Invalid bytes number\n", __func__));
+        return -1;
+    }
+
     /* Clear Master Status register */
     R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMSR, 0);
 
-    /* Set Master Interrupt Enable register (MDEE=1, MATE=1)*/
-    R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMIER, R_I2C_MDE_BIT | R_I2C_MAT_BIT);
+    /* Reset Master Interrupt Enable register. No need to enable interrupt when using PIO polling mode */
+    R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMIER, 0U);
 
     /* Set Master Address register (slave addr and write mode) */
     R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMAR, ((SlaveAddr << 1) & ICMAR_MASK_WRITE));
@@ -545,7 +595,7 @@ static int32_t RCar_I2C_Write(i2c_instance_ctrl_t * p_instance_ctrl, uint8_t * B
         }
     } while ((val & R_I2C_FSDA_BIT) != (uint32_t)0);
 
-    if (p_instance_ctrl->p_cfg->dma_single == true) 
+    if (rcar_i2c_use_dma(p_instance_ctrl, NumBytes, I2C_DMA_MIN_WRITE_BYTES))
     {
         /* Reset to the initial value so a failed transfer does not affect the next transfer */
         R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICDMAER, 0U);
@@ -557,6 +607,9 @@ static int32_t RCar_I2C_Write(i2c_instance_ctrl_t * p_instance_ctrl, uint8_t * B
         }
         /* 1st byte is loaded to ICTXD register for sending to bus at next step */
         p_instance_ctrl->loaded = DMA_BUFFER_START_OFFSET;
+
+        /* Set Master Interrupt Enable register (MDEE=1, MATE=1, MNRE=1)*/
+        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMIER, R_I2C_MDE_BIT | R_I2C_MAT_BIT | R_I2C_MNR_BIT);
         /* Set Master Control register (MDBS=1, MIE=1, ESG=1) */
         R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMCR, 0x89);
         return 0;
@@ -664,17 +717,23 @@ static int32_t RCar_I2C_ReadRegMap(i2c_instance_ctrl_t * p_instance_ctrl, uint32
     uint32_t SlaveAddr = p_instance_ctrl->p_cfg->slave;
     p_instance_ctrl->p_buff = Bytes;
     p_instance_ctrl->total = NumBytes;
+    p_instance_ctrl->err   = false;
     uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(Unit);
     uint32_t val;
     int r;
     uint64_t start;
 
+    if (NumBytes == 0U)
+    {
+        LogError(("ERROR (%s): Invalid bytes number\n", __func__));
+        return -1;
+    }
+
     /* Clear Master Status register */
     R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMSR, 0);
 
-    /* Set Master Interrupt Enable register (MDEE=1, MATE=1)*/
-    R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMIER, R_I2C_MDE_BIT
-                         | R_I2C_MDR_BIT | R_I2C_MAT_BIT);
+    /* Reset Master Interrupt Enable register. No need to enable interrupt when using PIO polling mode */
+    R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMIER, 0U);
 
     /* Set Master Address register (slave addr + 0x00 write mode) */
     R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMAR, (SlaveAddr << 1) & ICMAR_MASK_WRITE);
@@ -691,7 +750,7 @@ static int32_t RCar_I2C_ReadRegMap(i2c_instance_ctrl_t * p_instance_ctrl, uint32
         }
     } while ((val & R_I2C_FSDA_BIT) != (uint32_t)0);
     
-    if (p_instance_ctrl->p_cfg->dma_single == true) 
+    if (rcar_i2c_use_dma(p_instance_ctrl, NumBytes, I2C_DMA_MIN_READ_BYTES))
     {
         /* Reset to the initial value so a failed transfer does not affect the next transfer */
         R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICDMAER, 0U);
@@ -701,6 +760,9 @@ static int32_t RCar_I2C_ReadRegMap(i2c_instance_ctrl_t * p_instance_ctrl, uint32
             LogError(("ERROR: DMA read transfer setup failed\n"));
             return -1;
         }
+        /* Set Master Interrupt Enable register (MDEE=1, MDRE=1, MATE=1, MNRE=1)*/
+        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMIER, R_I2C_MDE_BIT | R_I2C_MDR_BIT | R_I2C_MAT_BIT | R_I2C_MNR_BIT);
+        
         /* Set Master Control register (MDBS=1, MIE=1, ESG=1) */
         R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMCR, 0x89);
         return 0;
@@ -749,17 +811,28 @@ static int32_t RCar_I2C_ReadRegMap(i2c_instance_ctrl_t * p_instance_ctrl, uint32
 }
 
 // Read from slave at default offset 0x00
-static int32_t RCar_I2C_Read(r_i2c_Unit_t Unit, uint32_t SlaveAddr, uint8_t *Bytes, uint32_t NumBytes, uint64_t event_timeout_counts)
+static int32_t RCar_I2C_Read(i2c_instance_ctrl_t *p_instance_ctrl, uint32_t SlaveAddr, uint8_t *Bytes, uint32_t NumBytes, uint64_t event_timeout_counts)
 {
+    r_i2c_Unit_t Unit = p_instance_ctrl->p_cfg->channel;
     uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(Unit);
     uint32_t val;
     uint64_t start;
 
+    if (NumBytes == 0U)
+    {
+        LogError(("ERROR (%s): Invalid bytes number\n", __func__));
+        return -1;
+    }
+
+    p_instance_ctrl->p_buff = Bytes;
+    p_instance_ctrl->total = NumBytes;
+    p_instance_ctrl->err   = false;
+
     /* Clear Master Status register */
     R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMSR, 0);
 
-    /* Set Master Interrupt Enable register (MDRE=1, MATE=1)*/
-    R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMIER, R_I2C_MDR_BIT | R_I2C_MAT_BIT);
+    /* Reset Master Interrupt Enable register. No need to enable interrupt when using PIO polling mode */
+    R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMIER, 0U);
 
     /* Set Master Address register (slave addr + 0x01 read mode) */
     R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMAR, ((SlaveAddr << 1) + 1) & ICMAR_MASK_READ);
@@ -772,6 +845,25 @@ static int32_t RCar_I2C_Read(r_i2c_Unit_t Unit, uint32_t SlaveAddr, uint8_t *Byt
             return -1;
         }
     } while ((val & R_I2C_FSDA_BIT) != (uint32_t)0);
+
+    if (rcar_i2c_use_dma(p_instance_ctrl, NumBytes, I2C_DMA_MIN_READ_BYTES))
+    {
+        /* Reset to the initial value so a failed transfer does not affect the next transfer */
+        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICDMAER, 0U);
+
+        if (rcar_i2c_dma_setup_transfer(p_instance_ctrl) != 0)
+        {
+            LogError(("ERROR: DMA read transfer setup failed\n"));
+            return -1;
+        }
+
+        /* Set Master Interrupt Enable register (MDRE=1, MATE=1, MNRE=1)*/
+        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMIER, R_I2C_MDR_BIT | R_I2C_MAT_BIT | R_I2C_MNR_BIT);
+
+        /* Set Master Control register (MDBS=1, MIE=1, ESG=1) */
+        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMCR, 0x89);
+        return 0;
+    }
     
     /* Set Master Control register (MDBS=1, MIE=1, ESG=1) */
     R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMCR, 0x89);
@@ -820,18 +912,19 @@ static void rcar_i2c_dma_callback(void *p_context)
         LogError(("Error: Invalid context callback DMA\n"));
         return;
     }
-    
+     
     i2c_instance_ctrl_t *p_instance_ctrl = (i2c_instance_ctrl_t *)p_context;
     r_i2c_Unit_t Unit = p_instance_ctrl->p_cfg->channel;
 
     uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(Unit);
-    /* Disable DMA transmission */
-    R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICDMAER, 0); 
 
     if (p_instance_ctrl->read == false)
     {
         p_instance_ctrl->loaded = p_instance_ctrl->total;
     }
+
+    /* Disable DMA transmission */
+    R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICDMAER, 0); 
     return;
 }
 
@@ -1152,31 +1245,66 @@ static int rcar_i2c_irq_handler(i2c_instance_ctrl_t * p_instance_ctrl)
 {
     r_i2c_Unit_t Unit = p_instance_ctrl->p_cfg->channel;
     uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(Unit);
-    static uint32_t msr;
-    uint32_t val = 0;
+    uint32_t msr;
+    uint32_t val;
 
     /* Only handle interrupts that are currently enabled */
     msr = R_I2C_PRV_RegRead32(i2c_base_addr + R_I2C_ICMSR) & (uint32_t)0x7f;
     msr &= R_I2C_PRV_RegRead32(i2c_base_addr + R_I2C_ICMIER);
 
-    if (val == 0) {
-        val = R_I2C_PRV_RegRead32(i2c_base_addr + R_I2C_ICMAR) & (uint32_t)0x1;
+    /* There are no event to handle */
+    if (msr == 0U)
+    {
+        return 0;
     }
 
     if ((msr & R_I2C_MAL_BIT) != 0) {
         /* Arbitration lost */
-        LogError(("ERROR: I2C arbitration lost - auto STOP\n"));
+        LogDebug(("ERROR: I2C arbitration lost\n"));
         R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMIER, 0);
         R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMSR, 0);
     }
 
     if ((msr & R_I2C_MNR_BIT) != 0) {
         /* HW automatically sends STOP after received NACK */
-        LogError(("ERROR: I2C NACK received - auto STOP\n"));
+        LogDebug(("ERROR: I2C NACK received - auto STOP\n"));
+        p_instance_ctrl->err = true;
+
+        if (p_instance_ctrl->p_cfg->dma_single == true)
+        {
+            /* After NACK, no more DMA requests come from I2C, so DMA channel
+             * stays busy and the next RCAR_DMAC_EXEC would fail with CH_BUSY.
+             * Stop it here so the next transfer can start. */
+            RCAR_DMAC_STOP(p_instance_ctrl->p_dmac_handle_irq->Unit,
+                        p_instance_ctrl->p_dmac_handle_irq->SubCh);
+        }
+
         R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMIER, R_I2C_MST_BIT);
-        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMIER, 0);
-        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMSR, 0);
+        return 0;
     }
+
+    if (p_instance_ctrl->err == true)   /* only MST is enabled here */
+    {
+        if ((msr & R_I2C_MST_BIT) != 0U)
+        {
+            R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICDMAER, 0U);
+            R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMIER, 0U);
+            R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMSR, 0U);
+            /* call the user callback with I2C_MASTER_EVENT_ABORTED */
+            if (p_instance_ctrl->p_callback != NULL) 
+            {
+                i2c_master_callback_args_t args = 
+                {
+                    .event = I2C_MASTER_EVENT_ABORTED,
+                    .p_context = p_instance_ctrl->p_context /* User context passed to R_I2C_CallbackSet() */
+                };
+                p_instance_ctrl->p_callback(&args);
+            } 
+        }
+        return 0;
+    }
+    
+    val = R_I2C_PRV_RegRead32(i2c_base_addr + R_I2C_ICMAR) & (uint32_t)0x1;
 
     if (val != 0) {
         rcar_i2c_irq_recv(p_instance_ctrl, msr);
@@ -1314,4 +1442,43 @@ static int rcar_i2c_dma_deinit(i2c_instance_ctrl_t * p_instance_ctrl)
     rcar_i2c_dma_free(p_instance_ctrl);
 
     return ret;
+}
+
+/*  DMA is used only when the instance is in DMA mode and the length meets the DMA minimum. 
+    I2C will fallback to use PIO instead of using DMA if the conditions not meet */
+static bool rcar_i2c_use_dma(i2c_instance_ctrl_t *p_instance_ctrl, uint32_t bytes, uint32_t min_bytes)
+{
+    if (p_instance_ctrl->p_cfg->dma_single == false)
+    {
+        return false;
+    }
+
+    if (bytes < min_bytes)
+    {
+        return false;
+    }
+    
+    return true;
+}
+
+/* PIO polls ICMSR, so the DMA ISR must not run (and consume the status) meanwhile */
+static void rcar_i2c_pio_irq_mask(i2c_instance_ctrl_t *p_instance_ctrl)
+{
+    if (p_instance_ctrl->p_cfg->dma_single == true)
+    {
+        (void)rcar_i2c_irq_disable(p_instance_ctrl->p_cfg->channel);
+    }
+}
+
+/* Restore irq for DMA using if needed */
+static int rcar_i2c_pio_irq_restore(i2c_instance_ctrl_t *p_instance_ctrl)
+{
+    r_i2c_Unit_t Unit = p_instance_ctrl->p_cfg->channel;
+
+    if (p_instance_ctrl->p_cfg->dma_single == true)
+    {
+        R_I2C_PRV_RegWrite32(rcar_i2c_get_reg_base(Unit) + R_I2C_ICMIER, 0U);
+        return RCar_I2C_InterruptSetUp(Unit, rcar_i2c_isr, p_instance_ctrl);
+    }
+    return 0;
 }
