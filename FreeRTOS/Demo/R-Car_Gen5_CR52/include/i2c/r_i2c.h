@@ -203,10 +203,10 @@ int R_I2C_Close(i2c_master_ctrl_t * const p_ctrl);
  *
  * @param[in]  p_ctrl  - Pointer to the I2C control structure.
  * @param[out] p_dest  - Pointer to the buffer where received data will be stored.
- * @param[in]  bytes   - Number of bytes to read from the I2C bus.
+ * @param[in]  bytes   - Number of bytes to read from the I2C bus. Must be greater than 0. DMA mode requires at least 3 bytes, a shorter reads falls back to PIO.
  * @param[in]  restart - Flag indicating whether to issue a restart condition after the current transaction.
  *
- * @retval 0 if successful.
+ * @retval 0 if successful (PIO: transfer done; DMA: transfer started, wait for the callback).
  */
 int R_I2C_Read(i2c_master_ctrl_t * const p_ctrl,
                          uint8_t * const           p_dest,
@@ -222,9 +222,9 @@ int R_I2C_Read(i2c_master_ctrl_t * const p_ctrl,
  * @param[in]  p_ctrl     - Pointer to the I2C control structure.
  * @param[in]  slave_reg  - Register address on the slave device to start reading from.
  * @param[out] p_dest     - Pointer to the buffer where received data will be stored.
- * @param[in]  bytes      - Number of bytes to read from the slave device. DMA mode requires at least 3 bytes.
+ * @param[in]  bytes      - Number of bytes to read from the slave device. Must be greater than 0. DMA mode requires at least 3 bytes, a shorter reads falls back to PIO.
  *
- * @retval 0 if successful.
+ * @retval 0 if successful (PIO: transfer done; DMA: transfer started, wait for the callback).
  */
 
 int R_I2C_ReadRegMap(i2c_master_ctrl_t * const p_ctrl,
@@ -237,10 +237,10 @@ int R_I2C_ReadRegMap(i2c_master_ctrl_t * const p_ctrl,
  *
  * @param[in]  p_ctrl  - Pointer to the I2C control structure.
  * @param[in]  p_src   - Pointer to the buffer containing the data to be sent.
- * @param[in]  bytes   - Number of bytes to write to the I2C bus. DMA mode requires at least 2 bytes.
+ * @param[in]  bytes   - Number of bytes to write to the I2C bus. Must be greater than 0. DMA mode requires at least 2 bytes, a shorter write falls back to PIO.
  * @param[in]  restart - Flag indicating whether to issue a restart condition after the current transaction.
  *
- * @retval 0 if successful.
+ * @retval 0 if successful (PIO: transfer done; DMA: transfer started, wait for the callback).
  */
 
 int R_I2C_Write(i2c_master_ctrl_t * const p_ctrl,
@@ -296,7 +296,9 @@ int R_I2C_CallbackSet(i2c_master_ctrl_t * const          p_ctrl,
 int R_I2C_StatusGet(i2c_master_ctrl_t * const p_ctrl, i2c_master_status_t * p_status);
 
 /**
- * @brief Set the timeout for each I2C transfer event (PIO mode only).
+ * @brief Set the timeout for each I2C transfer event.
+ * Applies to PIO transfers only.
+ * DMA transfers have no driver timeout: the application should wait for the callback with its own timeout.
  *
  * Optional. If not called, the default timeout (50 ms) is used. Timeout will be reset to default on every R_I2C_Open().
  * Must be called after R_I2C_Open() and while no transfer is in progress.
