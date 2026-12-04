@@ -45,9 +45,9 @@
 #include "stdbool.h"
 #include "board.h"
 #define main_DMAC_TASK_PRIORITY        ( tskIDLE_PRIORITY + 1 )
-#define DESTINATION_OFFSET 			   0x01000000
+#define DESTINATION_OFFSET 			   0x0100003C
 #define SOURCE_OFFSET_MAPPING          0x10000000
-#define DESTINATION_OFFSET_MAPPING     0x11000000
+#define DESTINATION_OFFSET_MAPPING     0x1100003C
 
 void dmacUserCallback(void *data);
 
@@ -67,10 +67,10 @@ rDmacCfg_t cfg0 =
 	//Fill in the configuration details
 	.mSrcAddr = 0,
 	.mDestAddr = 0,
-	.mTransferCount = 1,
+	.mTransferCount = 2,
 	.mDMAMode = DRV_DMAC_DMA_NO_DESCRIPTOR, // Assuming DRV_DMAC_DMA_NO_DESCRIPTOR is defined
-	.mSrcAddrMode = DRV_RTDMAC_ADDR_FIXED, // Assuming ADDR_MODE_FIXED is defined
-	.mDestAddrMode = DRV_RTDMAC_ADDR_FIXED, // Assuming ADDR_MODE_FIXED is defined
+	.mSrcAddrMode = DRV_RTDMAC_ADDR_INCREMENTED,
+	.mDestAddrMode = DRV_RTDMAC_ADDR_INCREMENTED,
 	.mTransferUnit = DRV_RTDMAC_TRANS_UNIT_4BYTE, // Assuming DRV_RTDMAC_TRANS_UNIT_4BYTE is defined
 	.mResource = DRV_RTDMAC_MEMORY, // Assuming DRV_RTDMAC_MEMORY is defined
 	.mLowSpeed = DRV_RTDMAC_SPEED_NORMAL, // Assuming DRV_RTDMAC_SPEED_NORMAL is defined
@@ -200,6 +200,8 @@ static void prvDMACTask( void *pvParameters )
 
     *(volatile uint32_t *)pa_src_ptr = 0x7012;
     *(volatile uint32_t *)pa_dst_ptr = 0x234; // Value goes to cache; DMA may miss it if dont invalidate cache
+    *(pa_src_ptr + 1) = 0x7013;
+    *(pa_dst_ptr + 1) = 0x235;
 
     Context_t usr_context = 
     {
@@ -208,6 +210,8 @@ static void prvDMACTask( void *pvParameters )
 
     printf("* TC5: Test transaction data *\r\n");
     printf("Before DMA: pa dst address: 0x%lx, dst data: 0x%lx\n",pa_dst_ptr, *(volatile uint32_t *)pa_dst_ptr);
+    printf("Before DMA: pa dst address: 0x%lx, dst data: 0x%lx\n",pa_dst_ptr + 1, *(pa_dst_ptr + 1));
+
     ret = R_RTDMAC_RcarCallBackSet(&rDmacIrqHandler_t_irq, dmacUserCallback, &usr_context);
 
     int dmaStatus =R_RTDMAC_RcarDmacExec(RT_DMAC0, DMAC_CH1, &cfg0, 0);
@@ -217,12 +221,16 @@ static void prvDMACTask( void *pvParameters )
     }
 
     // Verify destination data
-    uint32_t total_transfer_size = 4;
-	uint32_t destData = R_UTILS_ReadMemForDMA((void*)pa_dst_ptr, total_transfer_size);
+    uint32_t total_transfer_size = 8;
+    R_UTILS_InvalidateDCache((uint32_t)(uintptr_t)pa_dst_ptr, total_transfer_size);
 
-    printf("After DMA: pa dst address: 0x%lx, dst data: 0x%lx\n",pa_dst_ptr, destData );
+    printf("After DMA: pa dst address: 0x%lx, dst data: 0x%lx\n",pa_dst_ptr, *pa_dst_ptr);
+    printf("After DMA: pa dst address: 0x%lx, dst data: 0x%lx\n",pa_dst_ptr + 1, *(pa_dst_ptr + 1));
     printf("Source Info: pa src address: 0x%lx, src data: 0x%lx\n",pa_src_ptr, *(volatile uint32_t *)pa_src_ptr );
-    if (destData == (*(volatile uint32_t *)pa_src_ptr)) {
+    printf("Source Info: pa src address: 0x%lx, src data: 0x%lx\n",pa_src_ptr + 1, *(pa_src_ptr + 1));
+    if ( *pa_dst_ptr == (*(volatile uint32_t *)pa_src_ptr) &&
+         *(pa_dst_ptr + 1) == *(pa_src_ptr + 1) )
+    {
         printf("TC5 Result: Passed\n");
     } else {
         printf("TC5 Result: Failed\n");

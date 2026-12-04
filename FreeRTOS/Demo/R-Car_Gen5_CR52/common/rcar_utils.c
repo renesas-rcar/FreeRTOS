@@ -13,6 +13,15 @@
 #include "cmsis_cp15.h"
 
 #define NUMBER_OF_CORES_IN_CLUSTER          4
+#define CACHE_LINE_SIZE         64ULL
+#define MAX_SYSTEM_ADDRESS      0xFFFFFFFFULL
+
+typedef enum e_cache_method
+{
+    CACHE_FLUSH,
+    CACHE_INVALIDATE,
+    CACHE_FLUSH_INVALIDATE
+} e_cache_method_t;
 
 st_memory_t R_UTILS_GetMemoryRegionInfo(e_memory_type_t type, uint8_t region_idx)
 {   
@@ -104,14 +113,46 @@ void aligned_free(void * ptr)
     }
 }
 
+static void maintain_cache_address(uint32_t addr, uint32_t size, e_cache_method_t method)
+{
+    uint64_t line = (uint64_t)addr & (~(CACHE_LINE_SIZE - 1ULL));
+    uint64_t end_line = (uint64_t)addr + (uint64_t)size;
+
+    if (size == 0U)
+    {
+        return;
+    }
+
+    while (line < end_line && line <= MAX_SYSTEM_ADDRESS)
+    {
+        switch (method)
+        {
+            case CACHE_FLUSH:
+                __set_DCCMVAC((uint32_t)line);
+                break;
+            case CACHE_INVALIDATE:
+                __set_DCIMVAC((uint32_t)line);
+                break;
+            case CACHE_FLUSH_INVALIDATE:
+            default:
+                __set_DCCIMVAC((uint32_t)line);
+                break;
+        }
+
+        line += CACHE_LINE_SIZE;
+    }
+
+    __DSB();
+}
+
 void R_UTILS_FlushDCache(uint32_t addr, uint32_t size)
 {
-    L1C_CleanDCacheAddress(addr, size);
+    maintain_cache_address(addr, size, CACHE_FLUSH);
 }
 
 void R_UTILS_InvalidateDCache(uint32_t addr, uint32_t size)
 {
-   L1C_InvalidateDCacheAddress(addr, size);
+   maintain_cache_address(addr, size, CACHE_INVALIDATE);
 }
 
 void R_UTILS_InvalidateDCacheAll()
