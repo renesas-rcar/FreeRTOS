@@ -72,6 +72,7 @@ static bool g_tc2_pio_rw_ok   = false;  /* Write-then-readback matched */
 static bool g_tc3_dma_rw_ok   = false;  /* Write-then-readback matched */
 static bool g_tc4_dma_intr_read_ok  = false; /* DMA read completed via interrupt */
 static bool g_tc5_dma_intr_write_ok = false; /* DMA write completed via interrupt */
+static bool g_tc7_dma_cont_ok = false; /* DMA continuous write/read, readback matched */
 static bool g_channel_failed[I2C_TEST_CHANNEL_COUNT + 1];
 static void vPrintTestSummary( void );
 /*-----------------------------------------------------------*/
@@ -120,6 +121,12 @@ static void prvI2CTask( void *pvParameters )
 	uint8_t send_data_dma[] = { TCAL9539_REG_ADDR, 0x00, 0x01, 0x00 }; /* Register address - Data1 - Data2 - Data3 */
 	uint8_t result_dma[4] = {0};
 	uint8_t default_value_dma[4] = {0}, restore_data_dma[5];
+
+	 /* For DMA continuous mode */
+	uint8_t cont_tx[4]; /* 2 units, 1 unit = register address + 1 data byte */
+	uint8_t cont_rx[1];
+	uint8_t default_cont[1];
+	uint8_t reg_out1 = TCAL9539_REG_ADDR;
 
 	xI2C_Semaphore = xSemaphoreCreateBinary();
     if (xI2C_Semaphore == NULL) 
@@ -428,6 +435,85 @@ static void prvI2CTask( void *pvParameters )
 	R_I2C_Close(&g_i2c_device_ctrl_1);
     printf("------------- DMA Test: END TEST I2C CHANNEL %d DMA MODE -------------\r\n", g_i2c_device_cfg_1.channel);
 	
+	 /* ---- Channel 1: DMA continuous ---- */
+	printf("------------- DMA CONT Test: START TEST I2C CHANNEL 1 -------------\r\n");
+	i2c_instance_ctrl_t g_i2c_device_ctrl_1c;
+	i2c_master_cfg_t g_i2c_device_cfg_1c =
+	{
+		.channel = 1,
+		.rate = I2C_MASTER_RATE_FAST,
+		.slave = TCAL9539,
+		.addr_mode = I2C_MASTER_ADDR_MODE_7BIT,
+		.dma_cont = true,
+		.p_context = &g_i2c_device_ctrl_1c,
+		.dmac_unit = RT_DMAC0,
+		.dmac_channel = DMAC_CH3,
+		.dmac_irq_id = INTID_RTDMA0_CH3
+	};
+
+	if ((R_I2C_Open(&g_i2c_device_ctrl_1c, &g_i2c_device_cfg_1c) != 0) ||
+	(R_I2C_CallbackSet(&g_i2c_device_ctrl_1c, (void *)i2cUserCallback, &g_i2c_device_ctrl_1c, NULL) != 0))
+	{
+		printf("Error: Cannot open I2C%d (DMA cont)\n", g_i2c_device_cfg_1c.channel);
+		g_channel_failed[g_i2c_device_cfg_1c.channel] = true;
+	}
+	else
+	{
+		/* [TEST] Save the original value, restored at the end. */
+		R_I2C_ReadRegMap(&g_i2c_device_ctrl_1c, TCAL9539_REG_ADDR, default_cont, sizeof(default_cont));
+		printf("DEFAULT VALUE: 0x%x\r\n", default_cont[0]);
+
+		/* Write 2 units, 1 unit = register address (1 byte) + data (1 byte).
+		* Both units write register 0x03, so the last value (0x02) wins */
+		cont_tx[0] = TCAL9539_REG_ADDR; cont_tx[1] = 0x03; /* unit 0 */
+		cont_tx[2] = TCAL9539_REG_ADDR; cont_tx[3] = 0x02; /* unit 1 */
+		printf("WRITE DATA (DMA CONT)\r\n");
+		if (R_I2C_WriteContinuous(&g_i2c_device_ctrl_1c, cont_tx, 2, 2) != 0)
+		{
+			printf("Error: Cannot start the transfer\n");
+		}
+		else if ((xSemaphoreTake(xI2C_Semaphore, TIMEOUT) != pdTRUE) || (transfer_success == false))
+		{
+			printf("Error: Transfer failed or timeout\n");
+		}
+
+		/* Read back 1 byte. Set the register pointer first: write the register address (PIO) */
+		cont_rx[0] = 0xEE;
+		R_I2C_Write(&g_i2c_device_ctrl_1c, &reg_out1, 1, 0);
+		if (R_I2C_ReadContinuous(&g_i2c_device_ctrl_1c, cont_rx, 1, 1) != 0)
+		{
+			printf("Error: Cannot start the transfer\n");
+		}
+		else if ((xSemaphoreTake(xI2C_Semaphore, TIMEOUT) != pdTRUE) || (transfer_success == false))
+		{
+			printf("Error: Transfer failed or timeout\n");
+		}
+		else
+		{
+			R_UTILS_ReadMemForDMA(cont_rx, sizeof(cont_rx));
+		}
+		printf("READ DATA AFTER WRITE (DMA CONT): 0x%x\r\n", cont_rx[0]);
+
+		if (cont_rx[0] == 0x02) 
+		{
+			printf(">>> TEST OK <<<\r\n");
+			g_tc7_dma_cont_ok = true;
+		} 
+		else 
+		{
+			printf(">>> TEST FAILED <<<\r\n");
+			g_channel_failed[g_i2c_device_cfg_1c.channel] = true;
+		}
+
+		/* [TEST] Restore the original value (PIO) */
+		restore_data[0] = TCAL9539_REG_ADDR;
+		restore_data[1] = default_cont[0];
+		R_I2C_Write(&g_i2c_device_ctrl_1c, restore_data, sizeof(restore_data), 0);
+
+		R_I2C_Close(&g_i2c_device_ctrl_1c);
+	}
+	printf("------------- END DMA CONT Test I2C CHANNEL 1 -------------\r\n");
+
 	/* Delete semaphore */
 	vSemaphoreDelete(xI2C_Semaphore);
 	vPrintTestSummary();

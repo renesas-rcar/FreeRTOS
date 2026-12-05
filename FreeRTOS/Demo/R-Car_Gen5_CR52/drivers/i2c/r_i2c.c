@@ -37,6 +37,33 @@
 #define I2C_DMA_MIN_READ_BYTES                  (3U)
 #define I2C_DMA_MIN_WRITE_BYTES                 (2U)
 
+/* DMA continuous transmit, ICDMAER = H'XX00YY81 */
+#define I2C_CONT_TMDMACE         ((uint32_t)1UL << 7)                           /* bit 7 */
+#define I2C_CONT_TMDMATSZ(n)     (((uint32_t)(n) & 0xFFUL) << 8)    /* YY: bytes per unit */
+#define I2C_CONT_MDMACTSZ(n)     (((uint32_t)(n) & 0xFFUL) << 24)   /* XX: number of units - 1, same value of DMACHCRB.DCNT[7:0] */
+#define I2C_CONT_MAX_UNIT_BYTES  (255U)
+#define I2C_CONT_MAX_UNIT_COUNT  (255U)                             /* rDmacDescCfg_t.mDescCount is uint8_t */
+
+/* Round the address up to the next multiple of 16 (the DMAC needs each descriptor on a 16-byte boundary).
+ * Example: 0x1003 -> 0x1010, 0x1010 -> 0x1010 */
+#define I2C_ALIGN_UP_16(addr)    ((((uintptr_t)(addr) + 15U) / 16U) * 16U)
+
+#define I2C_CONT_RMDMACE       ((uint32_t)1UL << 6)                                   /* bit 6 */
+#define I2C_CONT_RMDMATSZ(n)   (((uint32_t)(n) & 0xFFUL) << 16)             /* YY: bytes per unit */
+
+/* Driver-private DMA IRQ resources */
+typedef struct st_i2c_dma_irq 
+{
+    rDmacIrqCfg_t dmac_irq_cfg;      /* Must be the first member because its address matches the malloc struct and is used for free() */
+    Context_t     dmac_irq_context;  /* IRQ argument for DMAC InterruptHandler driver */
+
+    /* Continuous mode only. Kept between calls, grown when a call needs more, free in R_I2C_Close() */
+    rDmacDescMemCfg_t *p_desc;            /* Descriptor table, 16-byte aligned */
+    void              *p_desc_raw;        /* What pvPortMalloc returned, for vPortFree */
+    uint32_t           desc_count;        /* Number of descriptors p_desc can hold */
+} i2c_dma_irq_t;
+
+
 /* ==================== STATIC FUNCTION PROTOTYPES ==================== */
 /* Helper functions */
 static int32_t  loc_WaitMsrEvent(r_i2c_Unit_t Unit, uint32_t EventMask, uint64_t event_timeout_counts);
@@ -74,12 +101,15 @@ static int      RCar_I2C_InterruptSetUp(r_i2c_Unit_t Unit, IrqHandlerFn handler,
 /* Utility functions */
 static int i2c_abort_seq_master(i2c_instance_ctrl_t * const p_instance_ctrl);
 
-/* Driver-private DMA IRQ resources */
-typedef struct st_i2c_dma_irq 
-{
-    rDmacIrqCfg_t dmac_irq_cfg;      /* Must be the first member because its address matches the malloc struct and is used for free() */
-    Context_t     dmac_irq_context;  /* IRQ argument for DMAC InterruptHandler driver */
-} i2c_dma_irq_t;
+/* DMA continous */
+static void rcar_i2c_dma_continuous_callback(void *p_context);
+static void rcar_i2c_continuous_irq(i2c_instance_ctrl_t *p_instance_ctrl, uint32_t msr);
+static void rcar_i2c_continuous_finish(i2c_instance_ctrl_t *p_instance_ctrl, i2c_master_event_t event);
+static int  rcar_i2c_continuous_desc_prepare(i2c_instance_ctrl_t *p_instance_ctrl, uint32_t unit_count);
+static int  rcar_i2c_continuous_setup_dma(i2c_instance_ctrl_t *p_instance_ctrl, uint8_t *p_buf, uint32_t unit_bytes,
+                                    uint32_t unit_count, rDmacDescCfg_t *p_desc_cfg);
+static i2c_dma_irq_t *rcar_i2c_get_dma_irq_struct(i2c_instance_ctrl_t const *p_instance_ctrl);
+
 
 int R_I2C_Open(i2c_master_ctrl_t * const p_ctrl, i2c_master_cfg_t const * const p_cfg) 
 {
@@ -219,6 +249,220 @@ int R_I2C_Write(i2c_master_ctrl_t * const p_ctrl,
     return ret;
 }
 
+/* Returns as soon as the transfer is started.
+ * The result comes in the callback: I2C_MASTER_EVENT_TX_COMPLETE or I2C_MASTER_EVENT_ABORTED.
+ * Returns 0 if started, -1 if it cannot start */
+int R_I2C_WriteContinuous(i2c_master_ctrl_t * const p_ctrl, uint8_t * const p_src,
+                    uint32_t const unit_bytes, uint32_t const unit_count)
+{
+    i2c_instance_ctrl_t *p_instance_ctrl = (i2c_instance_ctrl_t *)p_ctrl;
+    rDmacIrqCfg_t *p_dma;
+    rDmacDescCfg_t desc_cfg;
+    uintptr_t i2c_base_addr;
+    uint32_t val;
+    uint64_t start;
+    int ret;
+
+    if ((p_instance_ctrl->p_cfg->dma_cont != true) ||
+        (unit_bytes < 2U) || (unit_bytes > I2C_CONT_MAX_UNIT_BYTES) ||
+        (unit_count < 1U) || (unit_count > I2C_CONT_MAX_UNIT_COUNT))
+    {
+        return -1;
+    }
+
+    if (rcar_i2c_continuous_desc_prepare(p_instance_ctrl, unit_count) != 0)
+    {
+        return -1;
+    }
+
+    i2c_base_addr = rcar_i2c_get_reg_base(p_instance_ctrl->p_cfg->channel);
+    p_dma = p_instance_ctrl->p_dmac_handle_irq;
+
+    p_instance_ctrl->p_buff = p_src;
+    p_instance_ctrl->total  = unit_bytes * unit_count;
+    p_instance_ctrl->read   = false;
+
+    /* DMAC setting */
+    ret = rcar_i2c_continuous_setup_dma(p_instance_ctrl, p_src, unit_bytes, unit_count, &desc_cfg);
+
+    if (ret == 0)
+    {
+        /* I2C setting */
+        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMSR, 0U);
+        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMIER, R_I2C_MDE_BIT | R_I2C_MAT_BIT);      /* H'09 */
+        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICTXD, p_src[0]);                            /* 1st byte by PIO */
+        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICDMAER,
+                             I2C_CONT_MDMACTSZ(unit_count - 1U) | I2C_CONT_TMDMATSZ(unit_bytes) |
+                             I2C_CONT_TMDMACE | R_I2C_TMDMAE);                                  /* H'XX00YY81 */
+        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMAR,
+                             (p_instance_ctrl->p_cfg->slave << 1) & ICMAR_MASK_WRITE);
+
+        /* The bus must be free */
+        start = R_UTILS_GetTimerCounter();
+        do {
+            val = R_I2C_PRV_RegRead32(i2c_base_addr + R_I2C_ICMCR);
+            if ((R_UTILS_GetTimerCounter() - start) >= R_I2C_RECOVER_TIMEOUT_COUNT_FOR_500MS)
+            {
+                ret = -1;
+                break;
+            }
+        } while ((val & R_I2C_FSDA_BIT) != 0U);
+    }
+
+    if (ret == 0)
+    {
+        /* START (MDBS=1, MIE=1, ESG=1). The 1st byte is sent by PIO */
+        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMCR, 0x89);
+
+        /* 1st byte done (MDE = 1 and MAT = 0). A NACK on the address ends it at once */
+        start = R_UTILS_GetTimerCounter();
+        do {
+            val = R_I2C_PRV_RegRead32(i2c_base_addr + R_I2C_ICMSR);
+            if ((val & R_I2C_MNR_BIT) != 0U)
+            {
+                ret = -1;
+                break;
+            }
+            if ((R_UTILS_GetTimerCounter() - start) >= p_instance_ctrl->event_timeout_counts)
+            {
+                ret = -1;
+                break;
+            }
+        } while ((val & (R_I2C_MDE_BIT | R_I2C_MAT_BIT)) != R_I2C_MDE_BIT);
+    }
+
+    if (ret == 0)
+    {
+        /* Enable the NACK interrupt */
+        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMIER, R_I2C_MDE_BIT | R_I2C_MAT_BIT | R_I2C_MNR_BIT);
+        if (RCAR_DMAC_EXEC(p_dma->Unit, p_dma->SubCh, p_dma->p_dma_cfg, &desc_cfg) != 0U)
+        {
+            ret = -1;
+        }
+    }
+
+    if (ret == 0)
+    {
+        return 0;
+    }
+
+    /* Could not start: leave the I2C and the DMAC idle */
+    LogError(("I2C%d: R_I2C_WriteContinuous failed to start\r\n", p_instance_ctrl->p_cfg->channel));
+    (void)RCAR_DMAC_STOP(p_dma->Unit, p_dma->SubCh);
+    R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICDMAER, 0U);
+    R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMIER, 0U);
+    R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMSR, 0U);
+    (void)recover_bus(p_instance_ctrl->p_cfg->channel, R_I2C_RECOVER_TIMEOUT_COUNT_FOR_500MS);
+    p_instance_ctrl->total = 0U;
+    return -1;
+}
+
+/* DMA continuous receive, UM 140.3.10.11. unit_count reads of unit_bytes each, from the slave's current register
+ * (set it first, e.g. with R_I2C_Write()). Returns 0 if started, -1 if it cannot start.
+ * The result comes in the callback: I2C_MASTER_EVENT_RX_COMPLETE or I2C_MASTER_EVENT_ABORTED.
+ * p_dest must stay valid until then, and the caller invalidates its cache before reading it */
+int R_I2C_ReadContinuous(i2c_master_ctrl_t * const p_ctrl, uint8_t * const p_dest,
+                   uint32_t const unit_bytes, uint32_t const unit_count)
+{
+    i2c_instance_ctrl_t *p_instance_ctrl = (i2c_instance_ctrl_t *)p_ctrl;
+    rDmacIrqCfg_t *p_dma;
+    rDmacDescCfg_t desc_cfg;
+    uintptr_t i2c_base_addr;
+    uint32_t val;
+    uint64_t start;
+    int ret;
+
+    if ((p_instance_ctrl->p_cfg->dma_cont != true) ||
+        (unit_bytes < 1U) || (unit_bytes > I2C_CONT_MAX_UNIT_BYTES) ||
+        (unit_count < 1U) || (unit_count > I2C_CONT_MAX_UNIT_COUNT))
+    {
+        return -1;
+    }
+    if (rcar_i2c_continuous_desc_prepare(p_instance_ctrl, unit_count) != 0)
+    {
+        return -1;
+    }
+
+    i2c_base_addr = rcar_i2c_get_reg_base(p_instance_ctrl->p_cfg->channel);
+    p_dma = p_instance_ctrl->p_dmac_handle_irq;
+    p_instance_ctrl->p_buff = p_dest;
+    p_instance_ctrl->total = unit_bytes * unit_count;
+    p_instance_ctrl->read = true;
+
+    /* DMAC setting */
+    ret = rcar_i2c_continuous_setup_dma(p_instance_ctrl, p_dest, unit_bytes, unit_count, &desc_cfg);
+    if (ret == 0)
+    {
+        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMSR, 0U);
+        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMIER, R_I2C_MDR_BIT | R_I2C_MAT_BIT);      /* H'03 */
+        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICDMAER,
+                             I2C_CONT_MDMACTSZ(unit_count - 1U) | I2C_CONT_RMDMATSZ(unit_bytes) |
+                             I2C_CONT_RMDMACE | R_I2C_RMDMAE);                                  /* H'XXYY0042 */
+        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMAR,
+                             ((p_instance_ctrl->p_cfg->slave << 1) | 1U) & ICMAR_MASK_READ);
+
+        /* The bus must be free */
+        start = R_UTILS_GetTimerCounter();
+        do {
+            val = R_I2C_PRV_RegRead32(i2c_base_addr + R_I2C_ICMCR);
+            if ((R_UTILS_GetTimerCounter() - start) >= R_I2C_RECOVER_TIMEOUT_COUNT_FOR_500MS)
+            {
+                ret = -1;
+                break;
+            }
+        } while ((val & R_I2C_FSDA_BIT) != 0U);
+    }
+
+    if (ret == 0)
+    {
+        /* START (MDBS=1, MIE=1, ESG=1). The 1st byte is received without the DMAC */
+        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMCR, 0x89);
+
+        /* 1st byte received (MDR = 1 and MAT = 0), it waits in ICRXD for the DMAC.
+         * A NACK on the address ends it at once */
+        start = R_UTILS_GetTimerCounter();
+        do {
+            val = R_I2C_PRV_RegRead32(i2c_base_addr + R_I2C_ICMSR);
+            if ((val & R_I2C_MNR_BIT) != 0U)
+            {
+                ret = -1;
+                break;
+            }
+            if ((R_UTILS_GetTimerCounter() - start) >= p_instance_ctrl->event_timeout_counts)
+            {
+                ret = -1;
+                break;
+            }
+        } while ((val & (R_I2C_MDR_BIT | R_I2C_MAT_BIT)) != R_I2C_MDR_BIT);
+    }
+
+    if (ret == 0)
+    {
+        /* Enable NACK interrupt */
+        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMIER, R_I2C_MDR_BIT | R_I2C_MAT_BIT | R_I2C_MNR_BIT);
+        /* Start DMAC, it reads ICRXD from the 1st byte */
+        if (RCAR_DMAC_EXEC(p_dma->Unit, p_dma->SubCh, p_dma->p_dma_cfg, &desc_cfg) != 0U)
+        {
+            ret = -1;
+        }
+    }
+
+    if (ret == 0)
+    {
+        return 0;
+    }
+
+    /* Could not start: leave the I2C and the DMAC idle */
+    LogError(("I2C%d: R_I2C_ReadContinuous failed to start\r\n", p_instance_ctrl->p_cfg->channel));
+    (void)RCAR_DMAC_STOP(p_dma->Unit, p_dma->SubCh);
+    R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICDMAER, 0U);
+    R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMIER, 0U);
+    R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMSR, 0U);
+    (void)recover_bus(p_instance_ctrl->p_cfg->channel, R_I2C_RECOVER_TIMEOUT_COUNT_FOR_500MS);
+    p_instance_ctrl->total = 0U;
+    return -1;
+}
+
 int R_I2C_Abort(i2c_master_ctrl_t * const p_ctrl) 
 {
     i2c_instance_ctrl_t * p_instance_ctrl = (i2c_instance_ctrl_t *) p_ctrl;
@@ -251,13 +495,7 @@ int R_I2C_CallbackSet(i2c_master_ctrl_t * const          p_ctrl,
     p_instance_ctrl->p_context         = p_context;
     p_instance_ctrl->p_callback_memory = p_callback_memory;
 
-    /* Only enable interrupt if using DMA */
-    if (p_instance_ctrl->p_cfg->dma_single == true) 
-    {
-        return RCar_I2C_InterruptSetUp(p_instance_ctrl->p_cfg->channel, rcar_i2c_isr, p_instance_ctrl);
-    }
-
-    return -1;
+    return 0;
 }
 
 int R_I2C_StatusGet(i2c_master_ctrl_t * const p_ctrl, i2c_master_status_t * p_status) 
@@ -323,6 +561,12 @@ static int RCar_I2C_Init(i2c_instance_ctrl_t * p_instance_ctrl)
     uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(Unit);
     int ret;
 
+    if ((p_instance_ctrl->p_cfg->dma_single == true) && (p_instance_ctrl->p_cfg->dma_cont == true))
+    {
+        LogError(("ERROR: dma_single and dma_cont cannot be used together\n"));
+        return -1;
+    }
+
     ret = rcar_i2c_reset_unit(Unit);
 
     if (ret != 0U)
@@ -378,7 +622,7 @@ static int RCar_I2C_Init(i2c_instance_ctrl_t * p_instance_ctrl)
     /* Set First Bit Setup Cycle register (1st bit setup cycle = 17*Tcyc) */
     R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICFBSCR, 0x07);
 
-    if (p_instance_ctrl->p_cfg->dma_single == true)
+    if ((p_instance_ctrl->p_cfg->dma_single == true) || (p_instance_ctrl->p_cfg->dma_cont == true))
     {
         ret = RCAR_DMAC_CTRL_INIT(p_instance_ctrl->p_cfg->dmac_unit, DRV_RTDMAC_PRIO_FIX);
         if (ret != 0) 
@@ -410,8 +654,19 @@ static int RCar_I2C_Init(i2c_instance_ctrl_t * p_instance_ctrl)
         p_instance_ctrl->p_dmac_handle_irq->p_context = p_instance_ctrl;    /* I2C instance returned to DMA callback */
 
         p_dma_irq->dmac_irq_context.ctx = p_instance_ctrl->p_dmac_handle_irq; /* DMA config returned to the DMAC IRQ handler */
-        ret = RCAR_DMAC_CALLBACK_SET(p_instance_ctrl->p_dmac_handle_irq, (void *)rcar_i2c_dma_callback, &p_dma_irq->dmac_irq_context);
+
+        /* rcar_i2c_dma_callback clears ICDMAER, which is too early in continuous mode */
+        void (*dma_cb)(void *) = (p_instance_ctrl->p_cfg->dma_cont == true) ? rcar_i2c_dma_continuous_callback : rcar_i2c_dma_callback;
+
+        ret = RCAR_DMAC_CALLBACK_SET(p_instance_ctrl->p_dmac_handle_irq, dma_cb, &p_dma_irq->dmac_irq_context);
         if (ret != 0) 
+        {
+            rcar_i2c_dma_free(p_instance_ctrl);
+            return -1;
+        }
+
+        ret = RCar_I2C_InterruptSetUp(p_instance_ctrl->p_cfg->channel, rcar_i2c_isr, p_instance_ctrl);
+        if (ret != 0)
         {
             rcar_i2c_dma_free(p_instance_ctrl);
             return -1;
@@ -878,7 +1133,7 @@ static int RCar_I2C_Close(i2c_instance_ctrl_t *p_instance_ctrl)
     uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(Unit);
     int ret = 0;
 
-    if (p_instance_ctrl->p_cfg->dma_single == true)
+    if ((p_instance_ctrl->p_cfg->dma_single == true) || (p_instance_ctrl->p_cfg->dma_cont == true))
     {
         if (rcar_i2c_irq_disable(Unit) != 0)
         {
@@ -1258,6 +1513,12 @@ static int rcar_i2c_irq_handler(i2c_instance_ctrl_t * p_instance_ctrl)
         return 0;
     }
 
+    if (p_instance_ctrl->p_cfg->dma_cont == true)
+    {
+        rcar_i2c_continuous_irq(p_instance_ctrl, msr);
+        return 0;
+    }
+
     if ((msr & R_I2C_MAL_BIT) != 0) {
         /* Arbitration lost */
         LogDebug(("ERROR: I2C arbitration lost\n"));
@@ -1405,18 +1666,23 @@ static int recover_bus(r_i2c_Unit_t Unit, uint64_t recovery_count)
 static void rcar_i2c_dma_free(i2c_instance_ctrl_t * p_instance_ctrl)
 {
     rDmacIrqCfg_t *p_irq_dma = p_instance_ctrl->p_dmac_handle_irq;
+    i2c_dma_irq_t *p_dma = rcar_i2c_get_dma_irq_struct(p_instance_ctrl);   /* dmac_irq_cfg is the first member */
 
-    if (p_irq_dma != NULL)
+    if (p_irq_dma == NULL)
     {
-        if (p_irq_dma->p_dma_cfg != NULL)
-        {
-            vPortFree(p_irq_dma->p_dma_cfg);
-            p_irq_dma->p_dma_cfg = NULL;
-        }
-
-        vPortFree(p_irq_dma);
-        p_instance_ctrl->p_dmac_handle_irq = NULL;
+        return;
     }
+
+    if (p_dma->p_desc_raw != NULL)
+    {
+        vPortFree(p_dma->p_desc_raw);
+    }
+    if (p_irq_dma->p_dma_cfg != NULL)
+    {
+        vPortFree(p_irq_dma->p_dma_cfg);
+    }
+    vPortFree(p_irq_dma);
+    p_instance_ctrl->p_dmac_handle_irq = NULL;
 }
 
 static int rcar_i2c_dma_deinit(i2c_instance_ctrl_t * p_instance_ctrl)
@@ -1481,4 +1747,195 @@ static int rcar_i2c_pio_irq_restore(i2c_instance_ctrl_t *p_instance_ctrl)
         return RCar_I2C_InterruptSetUp(Unit, rcar_i2c_isr, p_instance_ctrl);
     }
     return 0;
+}
+
+/* Keep-and-grow: reuse the table if it is big enough, otherwise replace it by a bigger one.
+ * Called from R_I2C_WriteContinuous() only when no transfer is running, so the DMAC does not use the old table.
+ * vPortFree must not be called from an interrupt: the table is freed here or in R_I2C_Close() */
+static int rcar_i2c_continuous_desc_prepare(i2c_instance_ctrl_t *p_instance_ctrl, uint32_t unit_count)
+{
+    i2c_dma_irq_t *p_dma = rcar_i2c_get_dma_irq_struct(p_instance_ctrl);
+    uintptr_t desc_addr;
+
+    if (p_dma->desc_count >= unit_count)
+    {
+        return 0;
+    }
+
+    if (p_dma->p_desc_raw != NULL)
+    {
+        vPortFree(p_dma->p_desc_raw);
+        p_dma->p_desc_raw = NULL;
+        p_dma->p_desc = NULL;
+        p_dma->desc_count = 0U;
+    }
+
+    /* One descriptor per unit. 16 extra bytes are the room lost when the address is rounded up */
+    p_dma->p_desc_raw = pvPortMalloc((unit_count * sizeof(rDmacDescMemCfg_t)) + 16U);
+    if (p_dma->p_desc_raw == NULL)
+    {
+        LogError(("ERROR: Malloc failed for I2C DMAC descriptors\n"));
+        return -1;
+    }
+    desc_addr = I2C_ALIGN_UP_16(p_dma->p_desc_raw);
+    p_dma->p_desc = (rDmacDescMemCfg_t *)desc_addr;
+    p_dma->desc_count = unit_count;
+
+    LogDebug(("I2C%d: descriptor table, malloc addr=0x%lx, aligned addr=0x%lx (+%lu bytes)\r\n",
+              p_instance_ctrl->p_cfg->channel,
+              (unsigned long)(uintptr_t)p_dma->p_desc_raw,
+              (unsigned long)desc_addr,
+              (unsigned long)(desc_addr - (uintptr_t)p_dma->p_desc_raw)));
+    return 0;
+}
+
+/* One descriptor per unit.
+ * TX: byte 0 of unit 0 is written to ICTXD by the CPU, so descriptor 0 starts at byte 1.
+ * RX: the DMAC reads every byte (UM 140.3.10.11 step 9), byte 0 included */
+static int rcar_i2c_continuous_setup_dma(i2c_instance_ctrl_t *p_instance_ctrl, uint8_t *p_buf, uint32_t unit_bytes,
+                                   uint32_t unit_count, rDmacDescCfg_t *p_desc_cfg)
+{
+    volatile bool is_read = p_instance_ctrl->read;
+    r_i2c_Unit_t Unit = p_instance_ctrl->p_cfg->channel;
+    i2c_dma_irq_t *p_dma = rcar_i2c_get_dma_irq_struct(p_instance_ctrl);
+    rDmacDescMemCfg_t *p_desc = p_dma->p_desc;
+    rDmacCfg_t *cfg = p_dma->dmac_irq_cfg.p_dma_cfg;
+    uintptr_t i2c_data = rcar_i2c_get_reg_base(Unit) + (is_read ? R_I2C_ICRXD : R_I2C_ICTXD);
+    int32_t request_id = rcar_dma_request_id(Unit, is_read);
+
+    if (request_id == -1)
+    {
+        return -1;
+    }
+
+    for (uint32_t i = 0U; i < unit_count; i++)
+    {
+        uint8_t *p_data;   /* first byte of this unit that the DMAC reads */
+        uint32_t len;      /* number of bytes the DMAC transfers for this unit */
+
+        p_data = p_buf + (i * unit_bytes);
+        len    = unit_bytes;
+
+        if (i == 0U && (is_read == false))
+        {
+            /* TX only: Byte 0 of unit 0 is sent by PIO, so the DMAC starts at byte 1 */
+            p_data = p_data + 1U;
+            len    = len - 1U;
+        }
+
+        p_desc[i].SAR  = is_read ? (uint32_t)i2c_data : (uint32_t)p_data;
+        p_desc[i].DAR  = is_read ? (uint32_t)p_data : (uint32_t)i2c_data;
+        p_desc[i].TCR  = len;
+        p_desc[i].CHCR = 0U;   /* not used: mCHCRUpdate = false */
+    }
+
+    cfg->mSrcAddr       = p_desc[0].SAR;
+    cfg->mDestAddr      = p_desc[0].DAR;
+    cfg->mTransferCount = p_desc[0].TCR;
+    cfg->mDMAMode       = DRV_DMAC_DMA_DESC_NORMAL;
+    cfg->mSrcAddrMode   = is_read ? DRV_RTDMAC_ADDR_FIXED : DRV_RTDMAC_ADDR_INCREMENTED;
+    cfg->mDestAddrMode  = is_read ? DRV_RTDMAC_ADDR_INCREMENTED : DRV_RTDMAC_ADDR_FIXED;
+    cfg->mTransferUnit  = DRV_RTDMAC_TRANS_UNIT_1BYTE;
+    cfg->mResource      = DRV_RTDMAC_RESOUCE_MAX;      /* request from peripheral */
+    cfg->mLowSpeed      = DRV_RTDMAC_SPEED_NORMAL;
+    cfg->mPrioLevel     = 0;
+    cfg->mSourceRequest = request_id;
+
+    (void)memset(p_desc_cfg, 0, sizeof(*p_desc_cfg));
+    p_desc_cfg->mDescBaseAddr   = (uintptr_t)p_desc;
+    p_desc_cfg->mDescCount      = (uint8_t)unit_count;
+    p_desc_cfg->mDescIndex      = 0U;
+    p_desc_cfg->mDescRead1st    = true;                  /* start from descriptor 0 */
+    p_desc_cfg->mStateEndEnable = false;                 /* one interrupt at the end */
+    p_desc_cfg->mDescUpdate.mSrcAddrUpdate    = true;
+    p_desc_cfg->mDescUpdate.mDestAddrUpdate   = true;
+    p_desc_cfg->mDescUpdate.mTransCountUpdate = true;
+    p_desc_cfg->mDescUpdate.mCHCRUpdate       = false;
+    return 0;
+}
+
+/* dmac_irq_cfg is the first member of i2c_dma_irq_t, so both have the same address */
+static i2c_dma_irq_t *rcar_i2c_get_dma_irq_struct(i2c_instance_ctrl_t const *p_instance_ctrl)
+{
+    void *p_obj = p_instance_ctrl->p_dmac_handle_irq;
+
+    return (i2c_dma_irq_t *)p_obj;
+}
+
+/* DMAC end, TX and RX.
+ * TX: the last byte is in ICTXD, the I2C still has to send it.
+ * RX: the last byte is in the buffer, the I2C still has to finish the transfer.
+ * STOP of the last unit is still to come in both cases */
+static void rcar_i2c_dma_continuous_callback(void *p_context)
+{
+    i2c_instance_ctrl_t *p_instance_ctrl = (i2c_instance_ctrl_t *)p_context;
+    uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(p_instance_ctrl->p_cfg->channel);
+
+    /* Normally DMAC callback comes first. But if slave NACKs the last byte while this interrupt is still pending
+     * (e.g. CPU in a critical section), both interrupts are pending and I2C irq may run first and call finish function.
+     * Re-enabling MST/MNR then could give the user a second, wrong callback */
+    if (p_instance_ctrl->total == 0U)
+    {
+        return;
+    }
+
+    R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMIER, R_I2C_MST_BIT | R_I2C_MNR_BIT);      /* Slave can still NACK the last bytes, so should keep MNR interrupt */
+}
+
+/* I2C interrupt of a dma_cont instance */
+static void rcar_i2c_continuous_irq(i2c_instance_ctrl_t *p_instance_ctrl, uint32_t msr)
+{
+    uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(p_instance_ctrl->p_cfg->channel);
+
+    /* MDE/MAT reach the CPU only when they are not DMA requests (e.g. after a NACK on the address, TMDMACE is cleared).
+     * R_I2C_WriteContinuous() handles it by polling -> just mask them to prevent an unhandled interrupt re-enter forever. */
+    if ((msr & (R_I2C_MNR_BIT | R_I2C_MST_BIT)) == 0U)
+    {
+        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMIER, 0U);
+        return;
+    }
+
+    if ((msr & R_I2C_MNR_BIT) != 0U)
+    {
+        /* NACK: the HW sends STOP by itself. Stop the DMAC, otherwise the next
+         * RCAR_DMAC_EXEC fails with CH_BUSY. */
+        (void)RCAR_DMAC_STOP(p_instance_ctrl->p_dmac_handle_irq->Unit, p_instance_ctrl->p_dmac_handle_irq->SubCh);
+        R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICDMAER, 0U);
+
+        rcar_i2c_continuous_finish(p_instance_ctrl, I2C_MASTER_EVENT_ABORTED);
+        return;
+    }
+
+    if ((msr & R_I2C_MST_BIT) != 0U)
+    {
+        uint32_t dmace = (p_instance_ctrl->read == true) ? I2C_CONT_RMDMACE : I2C_CONT_TMDMACE;
+        if ((R_I2C_PRV_RegRead32(i2c_base_addr + R_I2C_ICDMAER) & dmace) != 0U)
+        {
+            LogDebug(("TMDMACE should be cleared when the last STOP is done\n"));
+            rcar_i2c_continuous_finish(p_instance_ctrl, I2C_MASTER_EVENT_ABORTED);
+            return;
+        }
+        rcar_i2c_continuous_finish(p_instance_ctrl, (p_instance_ctrl->read == true) ? I2C_MASTER_EVENT_RX_COMPLETE : I2C_MASTER_EVENT_TX_COMPLETE);
+    }
+}
+
+/* Transfer done or aborted: leave the I2C idle, then tell the user. Called from interrupts only */
+static void rcar_i2c_continuous_finish(i2c_instance_ctrl_t *p_instance_ctrl, i2c_master_event_t event)
+{
+    uintptr_t i2c_base_addr = rcar_i2c_get_reg_base(p_instance_ctrl->p_cfg->channel);
+
+    R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMIER, 0U);
+    R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICDMAER, 0U);   /* TMDMAE is not cleared by HW */
+    R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMSR, 0U);
+    p_instance_ctrl->total = 0U;                               /* idle: next R_I2C_WriteContinuous() is allowed */
+
+    if (p_instance_ctrl->p_callback != NULL)
+    {
+        i2c_master_callback_args_t args =
+        {
+            .event     = event,
+            .p_context = p_instance_ctrl->p_context
+        };
+        p_instance_ctrl->p_callback(&args);
+    }
 }

@@ -310,6 +310,48 @@ int R_I2C_StatusGet(i2c_master_ctrl_t * const p_ctrl, i2c_master_status_t * p_st
  */
 int R_I2C_TimeoutEventSet(i2c_master_ctrl_t * const p_ctrl, uint32_t timeout_ms);
 
+/**
+ * @brief Write unit_count messages of unit_bytes each in DMA continuous transmit mode.
+ *
+ * Returns once the transfer is started. Wait for the callback (TX_COMPLETE or ABORTED)
+ * before reusing p_src or calling this function again.
+ * 
+ * Requires dma_cont = 1 (not together with dma_single), the dmac_* fields and a callback.
+ * Instances open at the same time must not share the same dmac_unit/dmac_channel.
+ *
+ * @param[in]   p_ctrl     - Pointer to the I2C control structure.
+ * @param[in]   p_src      - Data to write, unit_count * unit_bytes bytes. Must stay valid until the callback.
+ * @param[in]   unit_bytes - Bytes per unit (2 to 255).
+ * @param[in]   unit_count - Number of units (1 to 255).
+ *
+ * @retval 0 if the transfer is started, -1 on error.
+ */
+int R_I2C_WriteContinuous(i2c_master_ctrl_t * const p_ctrl, uint8_t * const p_src,
+                    uint32_t const unit_bytes, uint32_t const unit_count);
+
+/**
+ * @brief Read unit_count messages of unit_bytes each in DMA continuous receive mode.
+ *
+ * No register address is sent. The slave sends data from its current register pointer, so set the pointer
+ * first (e.g. write the register address with R_I2C_Write()). The slave must keep the pointer after that STOP.
+ * 
+ * Returns once the transfer is started. Wait for the callback (RX_COMPLETE or ABORTED)
+ * before using p_dest or calling this function again.
+ * 
+ * After the callback, invalidate the cache of p_dest (e.g. R_UTILS_ReadMemForDMA()) before reading it.
+ * Requires dma_cont = 1 (not together with dma_single), the dmac_* fields and a callback.
+ * Instances open at the same time must not share the same dmac_unit/dmac_channel.
+ *
+ * @param[in]   p_ctrl     - Pointer to the I2C control structure.
+ * @param[out]  p_dest    - Buffer for the received data, unit_count * unit_bytes bytes. Must stay valid until the callback.
+ * @param[in]   unit_bytes - Bytes per unit (1 to 255).
+ * @param[in]   unit_count - Number of units (1 to 255).
+ *
+ * @retval 0 if the transfer is started, -1 on error.
+ */
+int R_I2C_ReadContinuous(i2c_master_ctrl_t * const p_ctrl, uint8_t * const p_dest,
+                   uint32_t const unit_bytes, uint32_t const unit_count);
+
 #ifdef __cplusplus
 }
 #endif
