@@ -116,7 +116,7 @@ static void prvI2CTask( void *pvParameters )
     }
     printf("After read I2C stub, result value is: 0x%02x.\n", result);
     
-    if (result == 0xFF) /* RFS2 stubs I2C read always return 0xFF */
+    if (result == 0x02) /* RFS2 stubs I2C read always return 0x02 */
     {
         channel1_read_pio_ok = true;
     }
@@ -169,7 +169,7 @@ static void prvI2CTask( void *pvParameters )
     }
     printf("After read I2C stub, result value is: 0x%02x\n", result);
 
-    if (result == 0xFF)
+    if (result == 0x02) /* RFS2 stubs I2C read always return 0x02 */
     {
         channel2_read_pio_ok = true;
     }
