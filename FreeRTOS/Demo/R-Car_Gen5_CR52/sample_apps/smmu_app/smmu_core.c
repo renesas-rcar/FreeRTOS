@@ -110,6 +110,23 @@ static void prvSMMU_RT_Task( void *pvParameters )
         return;
     }
 
+    /*
+     * TODO: If TBU is used for Realtime Core, the RCTBUBYPSEN register
+     * must be disabled for the target core before Realtime Core is activated.
+     * So this is WA for the use case of this sample.
+     */
+    volatile uint32_t *RCTBUBYPSEN = (volatile uint32_t *)RCTBUBYPSEN_ADDRESS;
+
+    uint32_t smmu_bypass = ~(1U<<coreid) & MASK ;
+    uint32_t old = *RCTBUBYPSEN;
+    uint32_t new = (old & ~MASK) | (smmu_bypass & MASK);
+    *RCTBUBYPSEN = new;
+    /* Wait for TBU bypass-disable to settle before next access */
+    for (int i = 0; i < 10000; i++)
+    {
+        __asm__ volatile("nop");
+    }
+
     #if (BOARD == MDP_AIACC_HIL || BOARD == MDP_AIACC_RFS2)
     uint32_t streamId[SMMU_COREID_MAX][NUMBER_OF_STREAMID] = {
         { 0x00800, 0x00900},    // core0
@@ -155,19 +172,7 @@ static void prvSMMU_RT_Task( void *pvParameters )
 
     printf("**********************************************\r\n");
 
-    printf("* TC5: Disable SMMU bypass mode and Enable SMMU *\r\n");
-
-    volatile uint32_t *RCTBUBYPSEN = (volatile uint32_t *)RCTBUBYPSEN_ADDRESS;
-    
-    uint32_t smmu_bypass = ~(1U<<coreid) & MASK ;
-    uint32_t old = *RCTBUBYPSEN;
-    uint32_t new = (old & ~MASK) | (smmu_bypass & MASK);
-    *RCTBUBYPSEN = new;
-    /* Wait for TBU bypass-disable to settle before next access */
-    for (int i = 0; i < 10000; i++)
-    {
-        __asm__ volatile("nop");
-    }
+    printf("* TC5: Enable SMMU *\r\n");
 
     if (R_SMMU_Enable(SMMU_RT, is_secure) != 0)
     {
