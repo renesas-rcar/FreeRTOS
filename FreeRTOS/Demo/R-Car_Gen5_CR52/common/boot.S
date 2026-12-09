@@ -16,6 +16,7 @@
 .global _reset
 .global software_init_hook	
 
+#include "board.h"
 #include "drivers/timer/arm_generic_timer.h"
 .section .boot
 
@@ -76,6 +77,21 @@ _reset:
 	and r0, r0, #MODE_MASK
 	cmp r0, #ARM_MODE_HYP
 	bne EL1_Reset_Handler
+
+#if (BOARD == X5H_IRONHIDE ||  BOARD == MDP_X5H_HIL ||  BOARD == X5H_RFS2)
+	/*
+	 * Disable write streaming: CPUACTLR (CP15 c15) WSTRNOL1ACTL[26:25] = 0b11, so that all
+	 * Write-Allocate lines allocate in L1. Done at EL2 before the MPU and caches are enabled,
+	 * as the Cortex-R52 TRM requires.
+	 */
+	mrrc p15, 0, r0, r1, c15
+	mov  r2, #3
+	lsl  r2, r2, #25
+	orr  r0, r0, r2
+	mcrr p15, 0, r0, r1, c15
+	dsb  sy
+	isb
+#endif
 	
 	/* Init HSCTLR see Armv8-R AArch32 architecture profile */
 	ldr r0, =(HSCTLR_RES1 | SCTLR_I_BIT | SCTLR_C_BIT)
