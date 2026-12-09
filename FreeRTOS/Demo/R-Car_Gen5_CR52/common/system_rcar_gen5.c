@@ -321,10 +321,10 @@ void ucie1_setup_task( void *pvParameters )
 
 void SystemInit(void)
 {
-    bss_init((unsigned int *)&__bss_start__, (unsigned int *)&__bss_end__);
 #if (defined(__FPU_USED) && (__FPU_USED == 1U))
     FPU_Enable();
 #endif
+    bss_init((unsigned int *)&__bss_start__, (unsigned int *)&__bss_end__);
     Init_MPU();
 
 #if (TCM_ENABLE == 1)   
