@@ -9,6 +9,8 @@
 #include "state-manager/r_clock_domain_id.h"
 #include "state-manager/r_state_manager.h"
 
+#define SSI_DIV_NUM	6U
+
 // Clock_input
 static const ClockInput clock_inputs[] = {
 	{AUDIO_CLKA_FREQ, BRGCKR_BRGA_CLKA, BRGCKR_BRGB_CLKA},
@@ -17,7 +19,7 @@ static const ClockInput clock_inputs[] = {
 	{S0D4PHI_FREQ, BRGCKR_BRGA_S0D4, BRGCKR_BRGB_S0D4},
 };
 
-static const uint32_t ssi_div_value[] = {2, 4, 6, 8, 12, 16};
+static const uint32_t ssi_div_value[SSI_DIV_NUM] = {2, 4, 6, 8, 12, 16};
 
 bool adg_set_clock(adg_conf_t *adg, bool use_brgb){
 
@@ -29,7 +31,7 @@ bool adg_set_clock(adg_conf_t *adg, bool use_brgb){
 	uint32_t best_div_ssi = 0;
 	uint32_t best_sample_rate = 0;
 	
-	for(int j = 0; j < 7; j++) {
+	for(uint32_t j = 0; j < SSI_DIV_NUM; j++) {
 		uint32_t div_ssi = ssi_div_value[j];
 		uint32_t req_clk = adg->word_size * 2 * adg->sample_rate * div_ssi; //adg->channel is disabled now
 	// CKS (0: /1; 1: /4; 2: /16; 3: /64)
