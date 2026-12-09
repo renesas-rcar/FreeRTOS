@@ -49,7 +49,7 @@ extern char __resource_table2_end;
    and the other is placed in VRAM to be manually loaded into SDRAM at runtime.
  */
 
-static struct remote_resource_table __attribute__((section(".resource_table"))) resources = {
+static struct remote_resource_table __attribute__((section(".resource_table"), used)) resources = {
     /* Version */
     1,
 
@@ -84,7 +84,7 @@ static struct remote_resource_table __attribute__((section(".resource_table"))) 
     {RING_RX, VRING_ALIGN, VRING_SIZE, 2, 0},
 };
 
-static struct remote_resource_table __attribute__((section(".resource_table1"))) resources1 = {
+static struct remote_resource_table __attribute__((section(".resource_table1"), used)) resources1 = {
     /* Version */
     1,
 
@@ -119,7 +119,7 @@ static struct remote_resource_table __attribute__((section(".resource_table1")))
     {RING_RX, VRING_ALIGN, VRING_SIZE, 2, 0},
 };
 
-static struct remote_resource_table __attribute__((section(".resource_table2"))) resources2 = {
+static struct remote_resource_table __attribute__((section(".resource_table2"), used)) resources2 = {
     /* Version */
     1,
 
