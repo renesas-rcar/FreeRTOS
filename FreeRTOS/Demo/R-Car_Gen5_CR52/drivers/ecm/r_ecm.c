@@ -235,6 +235,7 @@ uint8_t R_ECM_SetInterruptNotification(e_ecm_error_id_t id, int8_t isEnable)
 
 uint8_t R_ECM_DisableAll()
 {
+    uint8_t result = 0;
     /* Disable Write Protection ECM */
     WRITE_REGISTER_32(DRV_REG_ADDR_ECM_ECMWPCNTR, ECM_WRITE_PROTECTION_DISABLE);
 
@@ -248,6 +249,7 @@ uint8_t R_ECM_DisableAll()
 
     /* Enable Write Protection ECM */
     WRITE_REGISTER_32(DRV_REG_ADDR_ECM_ECMWPCNTR, ECM_WRITE_PROTECTION_ENABLE);
+    return result;
 }
 
 uint8_t R_ECM_CheckErrorStatus(e_ecm_error_id_t id)
