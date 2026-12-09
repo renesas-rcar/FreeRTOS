@@ -135,7 +135,7 @@ set(LIBRARY_LOG_LEVEL 1 CACHE STRING "Library log level")
 message(STATUS "LIBRARY_LOG_LEVEL is defined as: ${LIBRARY_LOG_LEVEL}")
 
 set(CMAKE_ASM_FLAGS "--specs=nosys.specs -mfloat-abi=hard")
-set(CMAKE_C_FLAGS "-std=c99")
+set(CMAKE_C_FLAGS "-std=c99 -O3")
 
 # =======================================
 # Convert all -DAOxxx=<value> options to -Dxxx=<value>
