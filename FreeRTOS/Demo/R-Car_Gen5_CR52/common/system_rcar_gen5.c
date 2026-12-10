@@ -41,7 +41,7 @@ extern uint32_t __tcm_start__, __tcm_end__;
 extern const uint32_t __kernel_region_start__, __kernel_region_end__;
 static int is_linker_tcm_symbols_define = 0;
 
-extern uint32_t __CONFIG_SILENT_CONSOLE__ __attribute__((weak)); /* Weak linker symbol for log control, NULL if not defined in linker script */
+extern char __CONFIG_SILENT_CONSOLE__ __attribute__((weak)); /* Weak linker symbol for log control, NULL if not defined in linker script */
 extern uint32_t _Reset;
 uint32_t resource_table;
 #if ETHER_ENABLE
