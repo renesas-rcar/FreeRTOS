@@ -299,14 +299,21 @@ int R_I2C_WriteContinuous(i2c_master_ctrl_t * const p_ctrl, uint8_t * const p_sr
 
         /* The bus must be free */
         start = R_UTILS_GetTimerCounter();
-        do {
+        for (;;)
+        {
+            uint64_t now = R_UTILS_GetTimerCounter();
+
             val = R_I2C_PRV_RegRead32(i2c_base_addr + R_I2C_ICMCR);
-            if ((R_UTILS_GetTimerCounter() - start) >= R_I2C_RECOVER_TIMEOUT_COUNT_FOR_500MS)
+            if ((val & R_I2C_FSDA_BIT) == 0U)
+            {
+                break;
+            }
+            if ((now - start) >= R_I2C_RECOVER_TIMEOUT_COUNT_FOR_500MS)
             {
                 ret = -1;
                 break;
             }
-        } while ((val & R_I2C_FSDA_BIT) != 0U);
+        }
     }
 
     if (ret == 0)
@@ -316,19 +323,26 @@ int R_I2C_WriteContinuous(i2c_master_ctrl_t * const p_ctrl, uint8_t * const p_sr
 
         /* 1st byte done (MDE = 1 and MAT = 0). A NACK on the address ends it at once */
         start = R_UTILS_GetTimerCounter();
-        do {
+        for (;;)
+        {
+            uint64_t now = R_UTILS_GetTimerCounter();
+
             val = R_I2C_PRV_RegRead32(i2c_base_addr + R_I2C_ICMSR);
             if ((val & R_I2C_MNR_BIT) != 0U)
             {
                 ret = -1;
                 break;
             }
-            if ((R_UTILS_GetTimerCounter() - start) >= p_instance_ctrl->event_timeout_counts)
+            if ((val & (R_I2C_MDE_BIT | R_I2C_MAT_BIT)) == R_I2C_MDE_BIT)
+            {
+                break;
+            }
+            if ((now - start) >= p_instance_ctrl->event_timeout_counts)
             {
                 ret = -1;
                 break;
             }
-        } while ((val & (R_I2C_MDE_BIT | R_I2C_MAT_BIT)) != R_I2C_MDE_BIT);
+        }
     }
 
     if (ret == 0)
@@ -403,14 +417,21 @@ int R_I2C_ReadContinuous(i2c_master_ctrl_t * const p_ctrl, uint8_t * const p_des
 
         /* The bus must be free */
         start = R_UTILS_GetTimerCounter();
-        do {
+         for (;;)
+        {
+            uint64_t now = R_UTILS_GetTimerCounter();
+
             val = R_I2C_PRV_RegRead32(i2c_base_addr + R_I2C_ICMCR);
-            if ((R_UTILS_GetTimerCounter() - start) >= R_I2C_RECOVER_TIMEOUT_COUNT_FOR_500MS)
+            if ((val & R_I2C_FSDA_BIT) == 0U)
+            {
+                break;
+            }
+            if ((now - start) >= R_I2C_RECOVER_TIMEOUT_COUNT_FOR_500MS)
             {
                 ret = -1;
                 break;
             }
-        } while ((val & R_I2C_FSDA_BIT) != 0U);
+        }
     }
 
     if (ret == 0)
@@ -421,19 +442,28 @@ int R_I2C_ReadContinuous(i2c_master_ctrl_t * const p_ctrl, uint8_t * const p_des
         /* 1st byte received (MDR = 1 and MAT = 0), it waits in ICRXD for the DMAC.
          * A NACK on the address ends it at once */
         start = R_UTILS_GetTimerCounter();
-        do {
+        for (;;) 
+        {
+            uint64_t now = R_UTILS_GetTimerCounter();
+
             val = R_I2C_PRV_RegRead32(i2c_base_addr + R_I2C_ICMSR);
             if ((val & R_I2C_MNR_BIT) != 0U)
             {
                 ret = -1;
                 break;
             }
-            if ((R_UTILS_GetTimerCounter() - start) >= p_instance_ctrl->event_timeout_counts)
+
+            if ((val & (R_I2C_MDR_BIT | R_I2C_MAT_BIT)) == R_I2C_MDR_BIT)
+            {
+                break;
+            }
+
+            if ((now - start) >= p_instance_ctrl->event_timeout_counts)
             {
                 ret = -1;
                 break;
             }
-        } while ((val & (R_I2C_MDR_BIT | R_I2C_MAT_BIT)) != R_I2C_MDR_BIT);
+        } 
     }
 
     if (ret == 0)
@@ -536,23 +566,30 @@ static int32_t loc_WaitMsrEvent(r_i2c_Unit_t Unit, uint32_t EventMask, uint64_t 
     /* Ignore reserved bits */
     EventMask &= 0x7f;
 
-    do {
-        val = R_I2C_PRV_RegRead32(i2c_base_addr + R_I2C_ICMSR) & (uint32_t)0x7F;
+    for (;;)
+    {
+        uint64_t now = R_UTILS_GetTimerCounter();
 
+        val = R_I2C_PRV_RegRead32(i2c_base_addr + R_I2C_ICMSR) & (uint32_t)0x7F;
         /* Check if the master has received a NACK response */
-        uint32_t a = (uint32_t)val & ((uint32_t)R_I2C_MNR_BIT);
-	 if ((val & R_I2C_MNR_BIT) != (uint32_t)0) {
-            break;
+        if ((val & R_I2C_MNR_BIT) != (uint32_t)0) 
+        {
+            return -1;
         }
-        if ((R_UTILS_GetTimerCounter() - start) >= event_timeout_counts)
+
+        if ((val & EventMask) != 0U)
+        {
+            return 0;
+        }
+
+        if ((now  - start) >= event_timeout_counts)
         {
             int recovery_ret = recover_bus(Unit, R_I2C_RECOVER_TIMEOUT_COUNT_FOR_500MS);
             LogDebug(("I2C%d: Bus recovery after timeout %s (ret=%d)\r\n", Unit, (recovery_ret == 0) ? "succeeded" : "failed", recovery_ret));
             return -1;
         }
-    } while (!(val & EventMask));
+    }
 
-    return (val & (uint32_t)R_I2C_MNR_BIT) ? -1 : 0;
 }
 
 static int RCar_I2C_Init(i2c_instance_ctrl_t * p_instance_ctrl)
@@ -842,13 +879,20 @@ static int32_t RCar_I2C_Write(i2c_instance_ctrl_t * p_instance_ctrl, uint8_t * B
     R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICTXD, Bytes[0]);
 
     start = R_UTILS_GetTimerCounter();
-    do {
+    for (;;)
+    {
+        uint64_t now = R_UTILS_GetTimerCounter();
+
         val = R_I2C_PRV_RegRead32(i2c_base_addr + R_I2C_ICMCR);
-        if ((R_UTILS_GetTimerCounter() - start) >= R_I2C_RECOVER_TIMEOUT_COUNT_FOR_500MS)
+        if ((val & R_I2C_FSDA_BIT) == 0U)
+        {
+            break;
+        }
+        if ((now - start) >= R_I2C_RECOVER_TIMEOUT_COUNT_FOR_500MS)
         {
             return -1;
         }
-    } while ((val & R_I2C_FSDA_BIT) != (uint32_t)0);
+    }
 
     if (rcar_i2c_use_dma(p_instance_ctrl, NumBytes, I2C_DMA_MIN_WRITE_BYTES))
     {
@@ -997,13 +1041,20 @@ static int32_t RCar_I2C_ReadRegMap(i2c_instance_ctrl_t * p_instance_ctrl, uint32
     R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICTXD, SlaveReg);
 
     start = R_UTILS_GetTimerCounter();
-    do {
+    for (;;)
+    {
+        uint64_t now = R_UTILS_GetTimerCounter();
+
         val = R_I2C_PRV_RegRead32(i2c_base_addr + R_I2C_ICMCR);
-        if ((R_UTILS_GetTimerCounter() - start) >= R_I2C_RECOVER_TIMEOUT_COUNT_FOR_500MS)
+        if ((val & R_I2C_FSDA_BIT) == 0U)
+        {
+            break;
+        }
+        if ((now - start) >= R_I2C_RECOVER_TIMEOUT_COUNT_FOR_500MS)
         {
             return -1;
         }
-    } while ((val & R_I2C_FSDA_BIT) != (uint32_t)0);
+    }
     
     if (rcar_i2c_use_dma(p_instance_ctrl, NumBytes, I2C_DMA_MIN_READ_BYTES))
     {
@@ -1093,13 +1144,20 @@ static int32_t RCar_I2C_Read(i2c_instance_ctrl_t *p_instance_ctrl, uint32_t Slav
     R_I2C_PRV_RegWrite32(i2c_base_addr + R_I2C_ICMAR, ((SlaveAddr << 1) + 1) & ICMAR_MASK_READ);
 
     start = R_UTILS_GetTimerCounter();
-    do {
+    for (;;)
+    {
+        uint64_t now = R_UTILS_GetTimerCounter();
+
         val = R_I2C_PRV_RegRead32(i2c_base_addr + R_I2C_ICMCR);
-        if ((R_UTILS_GetTimerCounter() - start) >= R_I2C_RECOVER_TIMEOUT_COUNT_FOR_500MS)
+        if ((val & R_I2C_FSDA_BIT) == 0U)
+        {
+            break;
+        }
+        if ((now - start) >= R_I2C_RECOVER_TIMEOUT_COUNT_FOR_500MS)
         {
             return -1;
         }
-    } while ((val & R_I2C_FSDA_BIT) != (uint32_t)0);
+    }
 
     if (rcar_i2c_use_dma(p_instance_ctrl, NumBytes, I2C_DMA_MIN_READ_BYTES))
     {
@@ -1646,6 +1704,8 @@ static int recover_bus(r_i2c_Unit_t Unit, uint64_t recovery_count)
 
     for (;;)
     {
+        uint64_t now = R_UTILS_GetTimerCounter();
+
         mcr = R_I2C_PRV_RegRead32(i2c_base_addr + R_I2C_ICMCR);
 
         if ((mcr & R_I2C_FSDA_BIT) == 0U)
@@ -1654,7 +1714,7 @@ static int recover_bus(r_i2c_Unit_t Unit, uint64_t recovery_count)
             return 0;
         }
 
-        if ((R_UTILS_GetTimerCounter() - start) >= recovery_count)
+        if ((now - start) >= recovery_count)
         {
             uint32_t msr = R_I2C_PRV_RegRead32(i2c_base_addr + R_I2C_ICMSR) & ICMSR_MASK;
             LogError(("I2C%d: STOP recovery timed out. Recovery bus failed, bus may still busy: ICMCR=0x%08x ICMSR=0x%08x\r\n", Unit, mcr, msr));
