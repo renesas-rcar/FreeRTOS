@@ -117,7 +117,7 @@ if(BOARD STREQUAL "mdp_x5h_hil" OR BOARD STREQUAL "mdp_aiacc_hil")
     add_compile_definitions(UCIE_HW_AVAILABLE=1)
 endif()
 
-if(BOARD STREQUAL "x5h_ironhide" OR BOARD STREQUAL "mdp_x5h_hil")
+if(BOARD STREQUAL "x5h_ironhide" OR BOARD STREQUAL "mdp_x5h_hil" OR BOARD STREQUAL "mdp_aiacc_hil")
     add_compile_definitions(TCM_HW_AVAILABLE=1)
 endif()
 
