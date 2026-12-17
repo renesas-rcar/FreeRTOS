@@ -250,6 +250,10 @@ int R_I2C_Write(i2c_master_ctrl_t * const p_ctrl,
 
 /**
  * @brief Abort the current I2C transaction and reset the I2C interface.
+ * 
+ * Can use when the DMA transfer fails (timeout, error, ...).
+ * Not needed for PIO: PIO transfers are blocking, so nothing is running when they return.
+ * Do not call it from the callback or an interrupt (it can wait up to 500 ms).
  *
  * @param[in]  p_ctrl - Pointer to the I2C control structure.
  *

@@ -390,6 +390,8 @@ static void prvI2CTask( void *pvParameters )
 		if ((xSemaphoreTake(xI2C_Semaphore, TIMEOUT) != pdTRUE) || (transfer_success == false))
 		{
 			printf("Error: Transfer failed or timeout\n");
+			/* Only needed when the transfer fails (timeout, error, ...): stop the running transfer, then a new transfer can be started. */
+			R_I2C_Abort(&g_i2c_device_ctrl_3d);
 		}
 
 		/* Read back by DMA */
@@ -470,6 +472,8 @@ static void prvI2CTask( void *pvParameters )
 		(xSemaphoreTake(xI2C_Semaphore, TIMEOUT) != pdTRUE) || (transfer_success == false))
 		{
 			printf("Error: Transfer failed or timeout\n");
+			/* Only needed when the transfer fails (timeout, error, ...): stop the running transfer, then a new transfer can be started. */
+			R_I2C_Abort(&g_i2c_device_ctrl_3c);
 		}
 
 		memset(cont_rx, 0, sizeof(cont_rx));
@@ -555,6 +559,8 @@ static void prvI2CTask( void *pvParameters )
 		(xSemaphoreTake(xI2C_Semaphore, TIMEOUT) != pdTRUE) || (transfer_success == false))
 		{
 			printf("Error: Transfer failed or timeout\n");
+			/* Only needed when the transfer fails (timeout, error, ...): stop the running transfer, then a new transfer can be started. */
+			R_I2C_Abort(&g_i2c_device_ctrl_4c);
 		}
 
 		memset(cont_rx, 0, sizeof(cont_rx));
@@ -647,6 +653,8 @@ static void prvI2CTask( void *pvParameters )
 		if ((xSemaphoreTake(xI2C_Semaphore, TIMEOUT) != pdTRUE) || (transfer_success == false))
 		{
 			printf("Error: Transfer failed or timeout\n");
+			/* Only needed when the transfer fails (timeout, error, ...): stop the running transfer, then a new transfer can be started. */
+			R_I2C_Abort(&g_i2c_device_ctrl_4d);
 		}
 
 		/* Read back by DMA */
