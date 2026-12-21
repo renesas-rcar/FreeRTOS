@@ -93,9 +93,22 @@
     },
 
     "aiacc": {
-      "power_skip":         { "all": [] },
-      "power_restore_skip": { "all": [] },
-
+      "power_skip": {
+        "cpu0": [
+          "AIACC_POWER_DOMAIN_ID_RT_0"
+        ],
+        "cpu1": [
+          "AIACC_POWER_DOMAIN_ID_RT_1"
+        ]
+      },
+      "power_restore_skip": {
+        "cpu0": [
+          "AIACC_POWER_DOMAIN_ID_RT_0"
+        ],
+        "cpu1": [
+          "AIACC_POWER_DOMAIN_ID_RT_1"
+        ]
+      },
       "clock_skip": {
         "_note": "UART logging",
         "all": [
@@ -105,10 +118,22 @@
           "AIACC_CLOCK_ID_SCIF1",
           "AIACC_CLOCK_ID_INTTP",
           "AIACC_CLOCK_ID_SCPCORE_SYSRES",
-          "AIACC_CLOCK_ID_UCIE01",
           "AIACC_CLOCK_ID_INTSCP",
-          "AIACC_CLOCK_ID_UCIE02",
           "AIACC_CLOCK_ID_ZT_SCP_MAIN"
+        ],
+        "cpu0": [
+          "AIACC_CLOCK_ID_CR52TOP0",
+          "AIACC_CLOCK_ID_CR52TOP0_BD",
+          "AIACC_CLOCK_ID_CR52CORE0",
+          "AIACC_CLOCK_ID_CR52CORE0_PO"
+        ],
+        "cpu1": [
+          "AIACC_CLOCK_ID_CR52TOP0",
+          "AIACC_CLOCK_ID_CR52TOP0_BD",
+          "AIACC_CLOCK_ID_CR52CORE0",
+          "AIACC_CLOCK_ID_CR52CORE0_PO",
+          "AIACC_CLOCK_ID_CR52CORE1",
+          "AIACC_CLOCK_ID_CR52CORE1_PO"
         ]
       },
 
@@ -123,7 +148,20 @@
           "AIACC_RESET_DOMAIN_ID_SCIF1"
         ],
         "cpu0": [
-          "AIACC_RESET_DOMAIN_ID_UCIE01"
+          "AIACC_RESET_DOMAIN_ID_CR52TOP0",
+          "AIACC_RESET_DOMAIN_ID_CR52TOP0_BD",
+          "AIACC_RESET_DOMAIN_ID_CR52CORE0",
+          "AIACC_RESET_DOMAIN_ID_CR52CORE0_PO",
+          "AIACC_RESET_DOMAIN_ID_CR52CORE1",
+          "AIACC_RESET_DOMAIN_ID_CR52CORE1_PO"
+        ],
+        "cpu1": [
+          "AIACC_RESET_DOMAIN_ID_CR52TOP0",
+          "AIACC_RESET_DOMAIN_ID_CR52TOP0_BD",
+          "AIACC_RESET_DOMAIN_ID_CR52CORE0",
+          "AIACC_RESET_DOMAIN_ID_CR52CORE0_PO",
+          "AIACC_RESET_DOMAIN_ID_CR52CORE1",
+          "AIACC_RESET_DOMAIN_ID_CR52CORE1_PO"
         ]
       }
     }
