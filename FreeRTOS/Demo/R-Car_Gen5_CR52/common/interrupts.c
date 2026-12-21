@@ -85,7 +85,7 @@ void Irq_Setup(void)
 	// Configure the interrupt controller
 	//
 	// Set location of GIC
-	R_GIC_SetAddr(CR52_GICD_ADDR, (void*)gicr_addr);
+	R_GIC_SetAddr(CR52_GICD_ADDR, CR52_GICR_ADDR);
 	
 	// Enable GIC
 	R_GIC_Enable();
