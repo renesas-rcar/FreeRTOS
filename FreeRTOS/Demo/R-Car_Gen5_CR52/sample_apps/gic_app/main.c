@@ -47,16 +47,17 @@
 #define INTERRUPT_FLAG_SET          1
 #define COUNT_PER_TICK (GENERIC_TIMER_CLK / configTICK_RATE_HZ)
 #define DMA_WAIT_TIMEOUT_MS   (1000U)
+#define SGI_IRQ_ID             1
 /*
  * Configure the hardware as necessary to run this demo.
  */
 static void prvSetupHardware(void);
 int printf_raw(const char *format, ...);
 void SPI_handler(void *data);
-
 /*-----------------------------------------------------------*/
 
 static volatile int g_spi_irq_flag = INTERRUPT_FLAG_UNSET;
+
 /*------------------------- Configure mem-to-mem with Normal mode ----------------------------------*/
 /* Define configure DMA Controller */
 rDmacCfg_t cfg0 =
@@ -156,7 +157,7 @@ void SGI_handler(void *data)
 
 void vConfigureSGIInterrupt(volatile int *irq_flag)
 {
-    uint32_t sgi_id = 1;
+    uint32_t sgi_id = SGI_IRQ_ID;
     Irq_SetupEntry(sgi_id, SGI_handler, (Context_t *)irq_flag);
     Irq_SetPriority(sgi_id, IPRIORITY(10));
     Irq_Enable(sgi_id);
@@ -164,6 +165,66 @@ void vConfigureSGIInterrupt(volatile int *irq_flag)
 
     // Trigger SGI
     R_GIC_SetIntPending(sgi_id, rd);
+}
+
+/* Find the redistributor of this core: the one whose Aff0 label matches MPIDR */
+uint32_t find_redist_index(void)
+{
+    GICR_Type *gicr = (GICR_Type *)CR52_GICR_ADDR;
+    uint32_t aff0 = __get_MPIDR() & 0xFF;
+
+    for (uint32_t i = 0; ; i++)
+    {
+        if (gicr[i].target_ctrl.GICR_TYPER[1] == aff0)
+        {
+            return i;
+        }
+        if (gicr[i].target_ctrl.GICR_TYPER[0] & (1 << 4))   /* GICR_TYPER.LAST indicates whether this Redistributor is the last numbered Redistributor */
+        {
+            return 0xFFFFFFFF;                              /* not found */
+        }
+    }
+}
+
+void vDumpGICR(void)
+{
+    GICR_Type *gicr = (GICR_Type *)CR52_GICR_ADDR;
+    uint32_t mpidr = __get_MPIDR();                     /* MPIDR provides core identification, [15:8] Aff1, [7:0] is Aff0 */
+    uint32_t aff0 = mpidr & 0xFF;
+    uint32_t rd = R_GIC_GetRedistID(mpidr & 0xFFFF);    /* same input as Irq_GetAffinity(), which is static in interrupts.c */
+
+    /* CPU side: CR52 MPIDR has Aff1 (cluster ID).
+     * GIC side: CR52 GIC does not need Aff1 (GICR_TYPER Aff1..3 are "not used"),
+     * -> only Aff0 (target ID) is used to find the redistributor of a core. */
+    printf_raw("---- GICR dump (this core) ----\n");
+    printf_raw("MPIDR=%08X   cpu Aff1=%d Aff0=%d\n", mpidr, (mpidr >> 8) & 0xFF, aff0);
+    printf_raw("rd=%d\n", rd);
+
+    printf_raw("\n---- all redistributors in the region ----\n");
+    for (uint32_t i = 0; ; i++)
+    {
+        printf_raw("redist%d @0x%08X   TYPER1=%08X   Aff0=%d\n",
+                   i,
+                   (uint32_t)&gicr[i],
+                   gicr[i].target_ctrl.GICR_TYPER[1],            /* whole word: Aff3.Aff2.Aff1.Aff0 */
+                   gicr[i].target_ctrl.GICR_TYPER[1] & 0xFF);    /* Aff0 only */
+        
+        printf_raw("    WAKER=%08X   IGROUPR0=%08X   IGRPMODR0=%08X\n",
+                   gicr[i].target_ctrl.GICR_WAKER,
+                   gicr[i].sgi_ppi.GICR_IGROUPR[0],
+                   gicr[i].sgi_ppi.GICR_IGRPMODR[0]);
+
+        printf_raw("    ISENABLER0=%08X   PRIO_SGI=%02X   PRIO_PPI=%02X\n",
+                   gicr[i].sgi_ppi.GICR_ISENABLER[0],
+                   gicr[i].sgi_ppi.GICR_IPRIORITYR[SGI_IRQ_ID],
+                   gicr[i].sgi_ppi.GICR_IPRIORITYR[R_OS_BSP_GENERIC_ARM_TIMER_IRQNUM]);
+
+        if (gicr[i].target_ctrl.GICR_TYPER[0] & (1 << 4))   /* GICR_TYPER.LAST indicates whether this Redistributor is the last numbered Redistributor 
+                                                            For a two core system with an export port, this would be core0=0, core1=1, export=2*/
+        {
+            break;
+        }
+    }
 }
 
 int main(void)
@@ -229,6 +290,37 @@ int main(void)
     else
     {
         printf_raw("TC3 Result: Failed\n");
+    }
+
+    printf_raw(">> TC4: GICR check after Irq_SetPriority / Irq_Enable <<\n");
+    GICR_Type *gicr = (GICR_Type *)CR52_GICR_ADDR;
+    uint32_t en_mask = (1U << SGI_IRQ_ID) | (1U << R_OS_BSP_GENERIC_ARM_TIMER_IRQNUM);
+    uint32_t index = find_redist_index();           
+    
+    vDumpGICR();
+    if ((index != 0xFFFFFFFF) &&
+        (gicr[index].sgi_ppi.GICR_IPRIORITYR[SGI_IRQ_ID] == IPRIORITY(10)) &&
+        (gicr[index].sgi_ppi.GICR_IPRIORITYR[R_OS_BSP_GENERIC_ARM_TIMER_IRQNUM] == IPRIORITY(24)) &&
+        ((gicr[index].sgi_ppi.GICR_ISENABLER[0] & en_mask) == en_mask))   /* GICR_ISENABLER0 register enables forwarding of the corresponding SGI or PPI from the Distributor to the CPU interfaces. */
+    {
+        printf_raw("TC4 Result: Passed\n");
+    }
+    else
+    {
+        printf_raw("TC4 Result: Failed\n");
+    }
+  
+    printf_raw(">> TC5: GICR check after Irq_Disable <<\n");
+    Irq_Disable(SGI_IRQ_ID);
+    Irq_Disable(R_OS_BSP_GENERIC_ARM_TIMER_IRQNUM);
+    vDumpGICR();
+    if ((index != 0xFFFFFFFF) && ((gicr[index].sgi_ppi.GICR_ISENABLER[0] & en_mask) == 0))
+    {
+        printf_raw("TC5 Result: Passed\n");
+    }
+    else
+    {
+        printf_raw("TC5 Result: Failed\n");
     }
 
     printf_raw("<APP_END>");

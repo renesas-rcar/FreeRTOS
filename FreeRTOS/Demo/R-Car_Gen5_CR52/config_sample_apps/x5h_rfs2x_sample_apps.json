@@ -15,7 +15,8 @@
             "module": "GIC",
             "name": "gic_app",
             "bin": [
-                "gic_app.elf"
+                "gic_app_core0.elf",
+                "gic_app_core1.elf"
             ],
             "dependency": "No",
             "status": "Test"

@@ -14,7 +14,8 @@
             "module": "GIC",
             "name": "gic_app",
             "bin": [
-                "gic_app.srec"
+                "gic_app_core0.srec",
+                "gic_app_core1.srec"
             ],
             "dependency": "No",
             "status": "Test"
