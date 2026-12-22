@@ -14,8 +14,6 @@
 #include "interrupts.h"
 #include "pfc/r_pfc_api.h"
 #include "device_tree.h"
-#include "state-manager/r_state_manager.h"
-#include "state-manager/r_power_domain_id.h"
 #include "rcar_utils.h"
 #include "board.h"
 #include "gptp-timer/r_gptp.h"
@@ -75,7 +73,6 @@ static void prvGPTPTimerTask(void *pvParameters)
     uint32_t         i;
     uint64_t previous_ns = 0u;
     uint64_t current_ns;
-    e_power_state_t power_state;
     /* Remove compiler warning about unused parameter. */
     (void)pvParameters;
 
@@ -87,7 +84,7 @@ static void prvGPTPTimerTask(void *pvParameters)
     * OWNER mode : boot with dummy U-Boot to avoid conflicting gPTP configuration.
     * ATTACH mode: boot with another OS that configures and owns the gPTP timer, e.g. QNX.
     */
-    cfg.mode   = GPTP_MODE_OWNER;
+    cfg.mode   = GPTP_MODE_ATTACH;
     cfg.access = GPTP_ACCESS_SECURE;
     cfg.clk_hz = GPTP_TEST_CLK_HZ;
 
@@ -96,30 +93,35 @@ static void prvGPTPTimerTask(void *pvParameters)
         vTaskDelay(20000); /* Delay waiting another OS (e.g. QNX) boot and setting gPTP first */
     }
 
+    /************************************************************************
+     * TC1: R_GPTP_Init
+     **************************************************************************/
+    printf("\nTC1 Init GPTP\n");
+
     /*
      * gPTP is located in the RSW power domain.
      * The power domain must be enabled before accessing gPTP registers.
      */
-    R_StateManager_Power_Get(X5H_POWER_DOMAIN_ID_RSW, &power_state);
-    if (power_state == POWER_OFF)
+    if (cfg.mode == GPTP_MODE_OWNER)
     {
-        R_StateManager_PowerOn(X5H_POWER_DOMAIN_ID_RSW);
+        ret = R_GPTP_PowerDomainOn();
+        if (ret != GPTP_OK)
+        {
+            printf("TC1 Result: Failed. Seems power domain have issues\n");
+            vTaskDelete(NULL);
+            return;
+        }
     }
-
-    /************************************************************************
-     * TC1: R_GPTP_Init
-     **************************************************************************/
-    printf("\n[TC1] R_GPTP_Init\n");
 
     ret = R_GPTP_Init(GPTP_TEST_INST, GPTP_TEST_TIMER, &cfg);
 
     if (ret == GPTP_OK)
     {
-        printf("[TC1] PASS: Init success\n");
+        printf("TC1 Result: Passed\n");
     }
     else
     {
-        printf("[TC1] FAIL: ret = %d\n", (int)ret);
+        printf("TC1 Result: Failed\n");
         vTaskDelete(NULL);
         return;
     }
@@ -127,7 +129,7 @@ static void prvGPTPTimerTask(void *pvParameters)
     /**************************************************************************
      * TC2: R_GPTP_GetTime
      **************************************************************************/
-    printf("\n[TC2] R_GPTP_GetTime\n");
+    printf("\nTC2 Get time from GPTP\n");
     printf("Read gPTP time every %lu ms, %lu times.\n",
            (unsigned long)GPTP_TEST_DELAY_MS,
            (unsigned long)GPTP_TEST_READ_COUNT);
@@ -142,7 +144,7 @@ static void prvGPTPTimerTask(void *pvParameters)
 
         if (ret != GPTP_OK)
         {
-            printf("[TC2] FAIL: GetTime ret = %d\n", (int)ret);
+            printf("TC2 Result: Failed. GetTime ret = %d\n", (int)ret);
             break;
         }
 
@@ -169,24 +171,24 @@ static void prvGPTPTimerTask(void *pvParameters)
 
     if (ret == GPTP_OK)
     {
-        printf("[TC2] Pass if each timestamp increases by approximately %lu ms.\n",
+        printf("TC2 Pass if each timestamp increases by approximately %lu ms.\n",
                (unsigned long)GPTP_TEST_DELAY_MS);
     }
 
     /**************************************************************************
      * TC3: R_GPTP_Deinit
      **************************************************************************/
-    printf("\n[TC3] R_GPTP_Deinit\n");
+    printf("\nTC3 Deinit GPTP\n");
 
     ret = R_GPTP_Deinit(GPTP_TEST_INST, GPTP_TEST_TIMER);
 
     if (ret == GPTP_OK)
     {
-        printf("[TC3] PASS: Deinit success\n");
+        printf("TC3 Result: Passed\n");
     }
     else
     {
-        printf("[TC3] FAIL: ret = %d\n", (int)ret);
+        printf("TC3 Result: Failed\n");
     }
 
     /**************************************************************************

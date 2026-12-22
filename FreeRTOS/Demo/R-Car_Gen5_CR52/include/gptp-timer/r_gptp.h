@@ -97,7 +97,8 @@ typedef struct
  * OWNER: writes increment value then enables the timer.
  * 
  * Please note that gPTP module is located in the same power domain as Ethernet Switch(RSwitch3). 
- * Therefore, gPTP cannot be used when the Ethernet Switch power domain is off.
+ * gPTP cannot be used when the Ethernet Switch power domain is off.
+ * Therefore, users need to call R_GPTP_PowerDomainOn() if use OWNER mode before init gPTP timer.
  *
  * @param[in] inst  - gPTP instance.
  * @param[in] timer - Timer index.
@@ -131,6 +132,29 @@ e_gptp_err_t R_GPTP_Deinit(e_gptp_inst_t inst, uint32_t timer);
  */
 e_gptp_err_t R_GPTP_GetTime(e_gptp_inst_t inst, uint32_t timer, st_gptp_time_t *p_time);
 
+/**
+ * @brief Power on the power domain that contains the gPTP module.
+ *
+ * gPTP shares its power domain with Ethernet Switch (RSwitch3), so this turns
+ * on the whole domain. If it is already ON, nothing changes.
+ * Call this before R_GPTP_Init() if users use OWNER mode.
+ *
+ * @retval GPTP_OK      Domain is ON.
+ * @retval GPTP_ERR_HW  Power control request failed.
+ */
+e_gptp_err_t R_GPTP_PowerDomainOn(void);
+
+/**
+ * @brief Power off the power domain that contains the gPTP module.
+ *
+ * @warning When using time synchronization with the following modules,
+ *          do not turn off the power to the Ethernet Switch module.
+ *          (RS-CANFD, CAN-XL, PCIE4/6 or RSwitch3)
+ *
+ * @retval GPTP_OK        Domain is OFF.
+ * @retval GPTP_ERR_HW    Power control request failed.
+ */
+e_gptp_err_t R_GPTP_PowerDomainOff(void);
 
 #ifdef __cplusplus
 }

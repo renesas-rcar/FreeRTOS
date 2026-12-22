@@ -10,6 +10,9 @@
 #include <stddef.h>
 #include "gptp-timer/r_gptp.h"
 #include "r_gptp_regs.h"
+#include "state-manager/r_state_manager.h"
+#include "state-manager/r_power_domain_id.h"
+#include "logging_stack.h"
 
 #define GPTP_NSEC_PER_SEC        (1000000000ULL)
 #define GPTP_TIV_SUB_PART_BITS   (27u)                 /* PTPTIVCt.TIV: [31:27] ns, [26:0] sub-ns */
@@ -32,6 +35,7 @@ static uintptr_t        gptp_base_get(e_gptp_inst_t inst, e_gptp_access_t access
 static uint32_t         gptp_ipv_expected(e_gptp_inst_t inst);
 static bool             gptp_timer_running(uintptr_t base, uint32_t timer);
 static void             gptp_time_read(uintptr_t base, uint32_t timer, st_gptp_time_t *p_time);
+static bool             gptp_power_domain_is_on(void);
 
 e_gptp_err_t R_GPTP_Init(e_gptp_inst_t inst, uint32_t timer, const st_gptp_cfg_t *p_cfg)
 {
@@ -57,6 +61,16 @@ e_gptp_err_t R_GPTP_Init(e_gptp_inst_t inst, uint32_t timer, const st_gptp_cfg_t
         return GPTP_ERR_STATE;
     }
 
+    if (p_cfg->mode == GPTP_MODE_OWNER)
+    {
+        /* gPTP registers are not accessible while the power domain is OFF */
+        if (gptp_power_domain_is_on() == false)
+        {
+            LogError(("gPTP: power domain is OFF, call R_GPTP_PowerDomainOn() first\r\n"));
+            return GPTP_ERR_HW;
+        }
+    }
+    
     /* Sanity check: expected IP at this base */
     base = gptp_base_get(inst, p_cfg->access);
     if (gptp_read32(base + PTPIPV) != gptp_ipv_expected(inst))
@@ -178,6 +192,29 @@ e_gptp_err_t R_GPTP_Deinit(e_gptp_inst_t inst, uint32_t timer)
     return GPTP_OK;
 }
 
+e_gptp_err_t R_GPTP_PowerDomainOn(void)
+{
+    if (gptp_power_domain_is_on() == false)
+    {
+        if (R_StateManager_PowerOn(X5H_POWER_DOMAIN_ID_RSW) != 0)
+        {
+            LogError(("gPTP: failed to power on RSW domain\r\n"));
+            return GPTP_ERR_HW;
+        }
+    }
+    return GPTP_OK;
+}
+
+e_gptp_err_t R_GPTP_PowerDomainOff(void)
+{
+    if (R_StateManager_PowerOff(X5H_POWER_DOMAIN_ID_RSW) != 0)
+    {
+        LogError(("gPTP: failed to power off RSW domain\r\n"));
+        return GPTP_ERR_HW;
+    }
+    return GPTP_OK;
+}
+
 static void gptp_time_read(uintptr_t base, uint32_t timer, st_gptp_time_t *p_time)
 {
     uint32_t nsec;
@@ -230,4 +267,23 @@ static bool gptp_timer_running(uintptr_t base, uint32_t timer)
         return true;
     }
     return false;
+}
+
+static bool gptp_power_domain_is_on(void)
+{
+    e_power_state_t state;
+
+    if (R_StateManager_Power_Get(X5H_POWER_DOMAIN_ID_RSW, &state) != 0)
+    {
+        LogError(("gPTP: cannot read RSW power domain state\r\n"));
+        return false;
+    }
+    if (state == POWER_ON)
+    {
+        return true;
+    }
+    else
+    {
+        return false;
+    }
 }
