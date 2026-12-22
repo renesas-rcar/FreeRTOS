@@ -18,6 +18,10 @@ add_executable(${app_name}
     virtio_rpmsg.c
 )
 
+target_compile_definitions(${app_name}
+    PUBLIC
+        LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
+)
 
 # Essential libraries to link with
 target_link_libraries(${app_name}

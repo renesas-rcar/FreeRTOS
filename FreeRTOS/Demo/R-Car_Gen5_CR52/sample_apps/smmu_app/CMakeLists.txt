@@ -14,7 +14,7 @@ else()
 
     target_compile_definitions(${app_name}
         PUBLIC
-
+            LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
     )
 
     # Essential libraries to link with
@@ -61,6 +61,7 @@ foreach(CORE IN LISTS CORES)
     target_compile_definitions(${app_name}
         PUBLIC
             APP_CORE_ID=${CORE}
+            LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
     )
 
     target_link_libraries(${app_name}
@@ -93,7 +94,7 @@ add_executable(${app_name}
 
 target_compile_definitions(${app_name}
     PUBLIC
-
+        LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
 )
 
 # Essential libraries to link with

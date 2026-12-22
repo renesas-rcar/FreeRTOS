@@ -28,6 +28,11 @@ function(add_rcar_rpmsg_app app_name source ldfile)
         ${BSP_DIR}/CMSIS_5/CMSIS/Core_R/Include
     )
 
+    target_compile_definitions(${app_name}
+        PUBLIC
+            LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
+    )
+
     target_link_libraries(${app_name}
         freertos_bsp
         openamp

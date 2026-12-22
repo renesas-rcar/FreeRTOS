@@ -17,6 +17,7 @@ target_include_directories(${app_name} PRIVATE
 
 target_compile_definitions(${app_name}
     PUBLIC
+        LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
 )
 
 # Essential libraries to link with

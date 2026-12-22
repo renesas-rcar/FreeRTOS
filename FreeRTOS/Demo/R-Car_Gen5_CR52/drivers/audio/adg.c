@@ -99,11 +99,6 @@ bool adg_set_clock(adg_conf_t *adg, bool use_brgb){
 
 int adg_init(adg_conf_t *p_conf)
 {
-    // int ret = R_StateManager_PowerOn(X5H_CLOCK_ID_MDLC_ADG0);
-    // printf("R_StateManager_PowerOn pass %d \n",ret);
-    // int ret = R_StateManager_ClockOn(X5H_CLOCK_ID_MDLC_ADG0);
-    // printf("R_StateManager_ClockOn pass %d \n",ret);   
-
 	adg_set_clock(p_conf,u_brgb);
 	
 	return 0;

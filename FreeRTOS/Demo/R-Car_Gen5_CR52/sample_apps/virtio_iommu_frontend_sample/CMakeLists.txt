@@ -37,7 +37,9 @@ if(NOT DEFINED MFIS_CHAN)
         )
 
         target_compile_definitions(${app_name}
-            PUBLIC MFIS_CHAN=${MFIS_CHAN}
+            PUBLIC
+                MFIS_CHAN=${MFIS_CHAN}
+                LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
         )
 
         target_include_directories(${app_name}
@@ -97,7 +99,9 @@ else()
         )
 
         target_compile_definitions(${app_name}
-            PUBLIC MFIS_CHAN=${MFIS_CHAN}
+            PUBLIC
+                MFIS_CHAN=${MFIS_CHAN}
+                LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
         )
 
         target_include_directories(${app_name}

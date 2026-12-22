@@ -12,7 +12,7 @@ add_executable(${app_name}
 
 target_compile_definitions(${app_name}
     PUBLIC
-
+        LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
 )
 
 # Essential libraries to link with
@@ -38,7 +38,7 @@ if(BOARD STREQUAL "mdp_x5h_hil")
     
     target_compile_definitions(${app_name}
         PUBLIC
-    
+            LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
     )
     
     # Essential libraries to link with

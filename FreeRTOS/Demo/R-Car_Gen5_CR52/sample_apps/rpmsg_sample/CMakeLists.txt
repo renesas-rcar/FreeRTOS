@@ -13,8 +13,11 @@ macro(add_rpmsg_app APP_NAME SOURCE_FILE MFIS_CHAN VRAM_REGION)
         remoteproc_rcar.c
         rsc_table.c
     )
+
     target_compile_definitions(${APP_NAME}
-        PUBLIC MFIS_CHAN=${MFIS_CHAN}
+        PUBLIC
+            MFIS_CHAN=${MFIS_CHAN}
+            LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
     )
     target_include_directories(${APP_NAME}
         PRIVATE
@@ -293,7 +296,9 @@ add_executable(${app_name}
 )
 
 target_compile_definitions(${app_name}
-    PUBLIC UCIE_CH=0
+    PUBLIC
+        UCIE_CH=0
+        LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
 )
 
 target_include_directories(${app_name}
@@ -333,7 +338,9 @@ add_executable(${app_name}
 )
 
 target_compile_definitions(${app_name}
-    PUBLIC UCIE_CH=0
+    PUBLIC
+        UCIE_CH=0
+        LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
 )
 
 target_include_directories(${app_name}
@@ -374,7 +381,9 @@ add_executable(${app_name}
 )
 
 target_compile_definitions(${app_name}
-    PUBLIC UCIE_CH=0
+    PUBLIC
+        UCIE_CH=0
+        LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
 )
 
 target_include_directories(${app_name}
@@ -420,7 +429,9 @@ add_executable(${app_name}
 )
 
 target_compile_definitions(${app_name}
-    PUBLIC UCIE_CH=0
+    PUBLIC
+        UCIE_CH=0
+        LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
 )
 
 target_include_directories(${app_name}
@@ -466,7 +477,9 @@ add_executable(${app_name}
 )
 
 target_compile_definitions(${app_name}
-    PUBLIC UCIE_CH=1
+    PUBLIC
+        UCIE_CH=1
+        LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
 )
 
 target_include_directories(${app_name}
@@ -506,7 +519,9 @@ add_executable(${app_name}
 )
 
 target_compile_definitions(${app_name}
-    PUBLIC UCIE_CH=0
+    PUBLIC
+        UCIE_CH=0
+        LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
 )
 
 target_include_directories(${app_name}
@@ -546,7 +561,9 @@ add_executable(${app_name}
 )
 
 target_compile_definitions(${app_name}
-    PUBLIC UCIE_CH=1
+    PUBLIC
+        UCIE_CH=1
+        LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
 )
 
 target_include_directories(${app_name}
@@ -586,7 +603,9 @@ add_executable(${app_name}
 )
 
 target_compile_definitions(${app_name}
-    PUBLIC UCIE_CH=1
+    PUBLIC
+        UCIE_CH=1
+        LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
 )
 
 target_include_directories(${app_name}

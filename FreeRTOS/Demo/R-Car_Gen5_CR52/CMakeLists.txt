@@ -128,8 +128,19 @@ message(STATUS "BOARD_ID: ${BOARD_ID}")
 set(CACHE 1 CACHE BOOL "Enable cache for CPU CR52")
 message(STATUS "CACHE option: ${CACHE}")
 
+option(RELEASE_BUILD "Build BSP in release mode" OFF)
+
 set(LIBRARY_LOG_LEVEL 1 CACHE STRING "Library log level")
-message(STATUS "LIBRARY_LOG_LEVEL is defined as: ${LIBRARY_LOG_LEVEL}")
+set_property(CACHE LIBRARY_LOG_LEVEL PROPERTY STRINGS 0 1 2 3 4)
+
+if(RELEASE_BUILD)
+    set(DRIVER_LOG_LEVEL 0)
+    message(STATUS "Building BSP in RELEASE mode")
+else()
+    set(DRIVER_LOG_LEVEL ${LIBRARY_LOG_LEVEL})
+endif()
+
+set(SAMPLE_APP_LOG_LEVEL ${LIBRARY_LOG_LEVEL})
 
 set(CMAKE_ASM_FLAGS "--specs=nosys.specs -mfloat-abi=hard")
 set(CMAKE_C_FLAGS "-std=c99 -O3")
@@ -171,7 +182,6 @@ add_compile_options(
     -DCACHE=${CACHE}
     ${global_definition}
     -D${UCIE_VER}=2 -D${UCIE_CONW}=1
-    -DLIBRARY_LOG_LEVEL=${LIBRARY_LOG_LEVEL}
     ${ADDITIONAL_COMPILE_OPTIONS}
     -ffile-prefix-map=${FREERTOS_DIR}/=
 )
@@ -330,6 +340,10 @@ link_libraries(dummy)
 add_library(freertos_bsp STATIC
     ${kernel_source}
     ${bsp_source}
+)
+
+target_compile_definitions(freertos_bsp PRIVATE
+    LIBRARY_LOG_LEVEL=${DRIVER_LOG_LEVEL}
 )
 
 target_include_directories(freertos_bsp
@@ -546,7 +560,6 @@ get_infor_sample_apps(
     SAMPLE_APPS
     BINARIES_LIST
 )
-
 
 # Use for Debugging
 #message(STATUS "Apps to build: ${SAMPLE_APPS}")

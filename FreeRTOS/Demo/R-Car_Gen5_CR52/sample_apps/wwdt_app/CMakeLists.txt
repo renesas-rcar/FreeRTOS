@@ -7,7 +7,10 @@
 function(add_wwdt_app app_name main_c)
     add_executable(${app_name} ${main_c})
 
-    target_compile_definitions(${app_name} PUBLIC)
+    target_compile_definitions(${app_name}
+        PUBLIC
+            LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
+    )
 
     target_link_libraries(${app_name}
         freertos_bsp m c

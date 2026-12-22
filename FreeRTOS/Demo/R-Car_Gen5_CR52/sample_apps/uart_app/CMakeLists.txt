@@ -23,7 +23,9 @@ add_executable(${app_name}
 )
 
 target_compile_definitions(${app_name}
-    PUBLIC UART_ID=${UART_ID}
+    PUBLIC
+        UART_ID=${UART_ID}
+        LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
 )
 
 # target_include_directories(${app_name}

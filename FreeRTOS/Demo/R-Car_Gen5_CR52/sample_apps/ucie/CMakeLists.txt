@@ -31,7 +31,8 @@ add_executable(${app_name}
 
 target_compile_definitions(${app_name}
     PUBLIC
-    UCIE_CH=1
+        UCIE_CH=1
+        LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
 )
 
 # Essential libraries to link with
@@ -74,7 +75,8 @@ add_executable(${app_name}
 
 target_compile_definitions(${app_name}
     PUBLIC
-    UCIE_PIO_MEM=0x24000000000ULL
+        UCIE_PIO_MEM=0x24000000000ULL
+        LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
 )
 
 # Essential libraries to link with
@@ -98,7 +100,8 @@ add_executable(${app_name}
 
 target_compile_definitions(${app_name}
     PUBLIC
-    UCIE_CH=1
+        UCIE_CH=1
+        LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
 )
 
 # Essential libraries to link with
@@ -142,6 +145,7 @@ if(BOARD STREQUAL "x5h_ironhide" OR BOARD STREQUAL "x5h_rfs2" OR BOARD STREQUAL 
     
     target_compile_definitions(${app_name}
         PUBLIC
+            LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
     )
     
     # Essential libraries to link with
@@ -167,6 +171,7 @@ if(BOARD STREQUAL "mdp_aiacc_rfs2")
     
     target_compile_definitions(${app_name}
         PUBLIC
+            LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
     )
     
     # Essential libraries to link with
@@ -190,6 +195,7 @@ if(BOARD STREQUAL "mdp_aiacc_rfs2")
     
     target_compile_definitions(${app_name}
         PUBLIC
+            LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
     )
     
     # Essential libraries to link with
@@ -213,6 +219,7 @@ if(BOARD STREQUAL "mdp_aiacc_rfs2")
     
     target_compile_definitions(${app_name}
         PUBLIC
+            LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
     )
     
     # Essential libraries to link with
@@ -238,6 +245,7 @@ if(BOARD STREQUAL "mdp_aiacc_hil")
 
     target_compile_definitions(${app_name}
         PUBLIC
+            LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
     )
 
     # Essential libraries to link with

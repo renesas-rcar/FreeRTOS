@@ -189,7 +189,9 @@ foreach(CORE IN LISTS CORES)
     target_compile_definitions(${app_name}
         PUBLIC
             APP_CORE_ID=${CORE}
+            LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
     )
+
     target_include_directories(${app_name}
         PRIVATE
             ${BSP_DIR}
@@ -224,6 +226,7 @@ foreach(CORE IN LISTS CORES)
     target_compile_definitions(${deepstop_test}
         PUBLIC
             APP_CORE_ID=${CORE}
+            LIBRARY_LOG_LEVEL=${SAMPLE_APP_LOG_LEVEL}
     )
     target_include_directories(${deepstop_test}
         PRIVATE

@@ -12,6 +12,9 @@
 #include "scmi/inc/common.h"
 #include "scmi/inc/vendor-rcar.h"
 
+/* Logging Function include. */
+#include "logging_stack.h"
+
 SCMI_PROTOCOL_DEFINE_NODEV(SCMI_PROTOCOL_VENDOR, NULL);
 
 /**
@@ -57,11 +60,11 @@ int scmi_vendor_reset_domain_status_get(struct scmi_vendor_request_config *cfg) 
 
         ret = scmi_send_message(proto, &msg, &reply);
         if (ret < 0) {
-            (void) LogError(("scmi_send_message failed, return %d \r\n", ret));
+            LogError(("scmi_send_message failed, return %d \r\n", ret));
         } else {
             if (reply_buffer.status != SCMI_SUCCESS) {
                 ret = scmi_status_to_errno(reply_buffer.status);
-                (void) LogError(("scmi_status_to_errno, return %d \r\n", ret));
+                LogError(("scmi_status_to_errno, return %d \r\n", ret));
             }
         }
 
