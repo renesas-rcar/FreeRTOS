@@ -28,10 +28,10 @@ cmake -G "Unix Makefiles" \
   -DCMAKE_INSTALL_PREFIX=<path/to/install/dir> \
   -DBOARD=<TARGET_PLATFORM> \
   -DENABLE_OPENAMP=1 \
-  -DUART_ID=1 \
+  -DUART_ID=<UART_ID> \
   -DCACHE=1 \
-  -DRAM_REGION=1 \
-  ..
+  -DRAM_REGION=<RAM_REGION> \
+  -DRELEASE_BUILD=ON ..
 make
 ```
 
@@ -48,12 +48,31 @@ CMake options for the project:
 - `-DBOARD`: Choose platform to build:
   - `x5h_vdk`: For X5H on VDK
   - `x5h_rfs2`: For X5H on RFS2
-  - `x5h_ironhide`: For X5H Ironhide board
-  - `ai_acc`: For AI Accelerator, (**requires `-DRAM_REGION=5`**)
+  - `x5h_ironhide`: For X5H board
+  - `mdp_x5h_hil`: For X5H on MDP board
+  - `mdp_aiacc_hil`: For AI Accelerator on MDP board
+  - `mdp_aiacc_rfs2`: For AI Accelerator on RFS2
+- `-DCACHE` variable to turn it on or off (1 = on, 0 = off).
+- `-DUART_ID`: Choose uart id for platform:
+  - `x5h_vdk`: UART_ID=5
+  - `x5h_rfs2`: UART_ID=1
+  - `x5h_ironhide`: UART_ID=1
+  - `mdp_x5h_hil`: UART_ID=5
+  - `mdp_aiacc_hil`: UART_ID=5
+  - `mdp_aiacc_rfs2`: UART_ID=5
+- `-DRAM_REGION`: Choose RAM_REGION for platform:
+  - `x5h_vdk`: RAM_REGION=1
+  - `x5h_rfs2`: RAM_REGION=1
+  - `x5h_ironhide`: RAM_REGION=1
+  - `mdp_x5h_hil`: RAM_REGION=1
+  - `mdp_aiacc_hil`: RAM_REGION=6
+  - `mdp_aiacc_rfs2`: RAM_REGION=6
+- `-DLIBRARY_LOG_LEVEL` (0: NONE, 1: ERROR, 2: WARN, 3: INFO, 4: DEBUG).
+- `-DRELEASE_BUILD`: OFF by default; can be set to ON.
 
 ## Output
 
-### X5H BSP
+### X5H/AIACC BSP
 
 `<install_dir>/lib/libfreertos_bsp.a` The archieve file contains FreeRTOS Kernel and R-Car BSP
 
@@ -71,7 +90,7 @@ CMake options for the project:
 
 Applications are used for testing and are not installed. The 
 
-`build/<app_name>/<app_name>.elf` for sample apps
+`build/<app_name>/<app_name>.<elf/srec>` for sample apps
 
 `build/<app_name>/<app_name>.map` for memory map
 
