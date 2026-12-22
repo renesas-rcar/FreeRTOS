@@ -304,12 +304,18 @@ set(bsp_source
     ${BSP_DIR}/drivers/taud/r_taud_api.c
     ${BSP_DIR}/drivers/ecm/r_ecm.c
     ${UCIE_SRC_LIST}
-    ${BSP_DIR}/drivers/gptp-timer/r_gptp.c
 )
 
 if(BOARD STREQUAL "mdp_aiacc_hil")
     list(APPEND bsp_source
         ${BSP_DIR}/drivers/module_controller/module_controller.c
+    )
+endif()
+
+# gPTP does not exist on AIACC.
+if(NOT (BOARD STREQUAL "mdp_aiacc_hil" OR BOARD STREQUAL "mdp_aiacc_rfs2"))
+    list(APPEND bsp_source
+        ${BSP_DIR}/drivers/gptp-timer/r_gptp.c
     )
 endif()
 
