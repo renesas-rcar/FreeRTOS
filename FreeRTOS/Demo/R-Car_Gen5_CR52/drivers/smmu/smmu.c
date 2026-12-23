@@ -63,6 +63,52 @@ static const uintptr_t smmu_base_addresses[] = {
     [SMMU_VIPS_FMU] = 0xC3530000,
 };
 
+/*
+ * Address Space Identifier control manager.
+ * Each domain consists of two sub-domains corresponding to security states.
+ *
+ * - First index:  SMMU domain ID.
+ * - Second index: security state (two per domain).
+ */
+static uint16_t g_asid_val[SMMU_DOMAIN_MAX][2] = {
+    [SMMU_DSP]      = {0,0},
+    [SMMU_HCN]      = {0,0},
+    [SMMU_HCS0]     = {0,0},
+    [SMMU_HCS1]     = {0,0},
+    [SMMU_IMN]      = {0,0},
+    [SMMU_IMS]      = {0,0},
+    [SMMU_MP]       = {0,0},
+    [SMMU_NPU0]     = {0,0},
+    [SMMU_NPU1]     = {0,0},
+    [SMMU_PERE]     = {0,0},
+    [SMMU_PERW]     = {0,0},
+    [SMMU_PV]       = {0,0},
+    [SMMU_RT]       = {0,0},
+    [SMMU_SCP]      = {0,0},
+    [SMMU_VI0]      = {0,0},
+    [SMMU_VI1]      = {0,0},
+    [SMMU_VIPN]     = {0,0},
+    [SMMU_VIPS]     = {0,0},
+    [SMMU_DSP_FMU]  = {0,0},
+    [SMMU_HCN_FMU]  = {0,0},
+    [SMMU_HCS0_FMU] = {0,0},
+    [SMMU_HCS1_FMU] = {0,0},
+    [SMMU_IMN_FMU]  = {0,0},
+    [SMMU_IMS_FMU]  = {0,0},
+    [SMMU_MP_FMU]   = {0,0},
+    [SMMU_NPU0_FMU] = {0,0},
+    [SMMU_NPU1_FMU] = {0,0},
+    [SMMU_PERE_FMU] = {0,0},
+    [SMMU_PERW_FMU] = {0,0},
+    [SMMU_PV_FMU]   = {0,0},
+    [SMMU_RT_FMU]   = {0,0},
+    [SMMU_SCP_FMU]  = {0,0},
+    [SMMU_VI0_FMU]  = {0,0},
+    [SMMU_VI1_FMU]  = {0,0},
+    [SMMU_VIPN_FMU] = {0,0},
+    [SMMU_VIPS_FMU] = {0,0},
+};
+
 /*Default configured values */
 #define SMMU_QUEUE_SIZE     ((1U << SMMU_QUEUE_LOG2SIZE) * 16U)
 
@@ -615,6 +661,7 @@ static st_smmu_ste_t* smmu_init_ste(st_smmu_streamid_instance_ctrl_t *p_ctrl){
 static st_smmu_cd_t* smmu_init_cd_table(st_smmu_streamid_instance_ctrl_t *p_ctrl) {
     e_smmu_domain_t smmu_domain = p_ctrl->smmu_domain;
     uint32_t stream_id = p_ctrl->stream_id;
+    bool is_secure = p_ctrl->is_secure;
 
     st_smmu_ste_t *l2ste_ptr;
     st_smmu_cd_t *cd_tbl;
@@ -642,6 +689,7 @@ static st_smmu_cd_t* smmu_init_cd_table(st_smmu_streamid_instance_ctrl_t *p_ctrl
     cd_tbl->ars = (CTXDESC_CD_A << 2 | CTXDESC_CD_R << 1);
     cd_tbl->had0 = CTXDESC_CD_HAD0_DIS;
     cd_tbl->mair0 = MAIR0_ATTR;
+    cd_tbl->asid = ++g_asid_val[smmu_domain][is_secure];
 
     l2ste_ptr->s1cdptr = (uint64_t)(uint32_t)cd_tbl >> 6;
 

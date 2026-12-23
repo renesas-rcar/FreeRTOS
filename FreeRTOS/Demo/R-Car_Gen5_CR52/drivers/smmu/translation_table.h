@@ -18,7 +18,7 @@
 #define ENTRY_TYPE_FAULT    (0U << 0)
 #define ENTRY_TYPE_TABLE    (3U << 0)
 #define ENTRY_TYPE_PAGE     (3U << 0)
-#define ENTRY_TYPE_BLOCK    (1U << 0)
+#define ENTRY_TYPE_BLOCK    (1ULL << 0)
 
 #define MAIR0_ATTR          (0xC080400)
 

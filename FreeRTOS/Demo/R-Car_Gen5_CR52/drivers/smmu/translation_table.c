@@ -18,9 +18,10 @@
 
 #define MAX_TABLE_SIZE      512U
 #define ENTRY_TABLE_MASK    MAX_TABLE_SIZE - 1
-#define ENTRY_ADDR_MASK     0xFFFFFFFFFU << 12
+#define ENTRY_ADDR_MASK     0xFFFFFFFFFULL << 12
 #define PAGE_MASK           0xFFFULL
 #define PAGE_ATTR_MASK      (~(ENTRY_ADDR_MASK))
+#define NOTGLOBAL_ATTR      (1ULL << 11)
 
 static int get_entry_type(uint64_t *entry)
 {
@@ -88,7 +89,7 @@ static e_smmu_map_fault_code_t Map_Region(uint64_t *ttb, struct st_mm_region *re
     uint64_t virt_addr = region_map->virt_addr;
     uint64_t phys_addr = region_map->phys_addr;
     uint64_t mem_size  = region_map->mem_size;
-    uint64_t mem_attrs = (region_map->mem_attrs & PAGE_ATTR_MASK) | ENTRY_TYPE_BLOCK;
+    uint64_t mem_attrs = (region_map->mem_attrs & PAGE_ATTR_MASK) | NOTGLOBAL_ATTR | ENTRY_TYPE_BLOCK;
     uint64_t mem_block;
     uint8_t tbl_level;
     uint64_t *new_table;

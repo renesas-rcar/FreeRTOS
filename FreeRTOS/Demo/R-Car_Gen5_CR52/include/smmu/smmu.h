@@ -57,7 +57,8 @@ typedef enum e_smmu_domain {
     SMMU_VI0_FMU,      /**< VI0 FMU domain */
     SMMU_VI1_FMU,      /**< VI1 FMU domain */
     SMMU_VIPN_FMU,     /**< VIPN FMU domain */
-    SMMU_VIPS_FMU      /**< VIPS FMU domain */
+    SMMU_VIPS_FMU,     /**< VIPS FMU domain */
+    SMMU_DOMAIN_MAX
 } e_smmu_domain_t;
 
 /**
