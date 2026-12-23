@@ -172,19 +172,19 @@ static void prvSMMU_RT_Task( void *pvParameters )
 
     printf("**********************************************\r\n");
 
-    printf("* TC5: Enable SMMU *\r\n");
+    printf("* TC8.%u: Disable SMMU bypass mode and enable SMMU. *\r\n", coreid + 1);
 
     if (R_SMMU_Enable(SMMU_RT, is_secure) != 0)
     {
-        printf("TC5 Result: Failed\n");
+        printf("TC8.%u Result: Failed\n", coreid + 1);
     }
     else
     {
-        printf("TC5 Result: Passed\n");
+        printf("TC8.%u Result: Passed\n", coreid + 1);
     }
     printf("**********************************************\r\n");
 
-    printf("* TC6: Verify data *\r\n");
+    printf("* TC10.%u: Verify data - Multi domain *\r\n", coreid + 1);
 
     *(uint32_t *)0x90000000 = 0x7012;
     *(uint32_t *)0x70000000 = 0x123;
@@ -193,15 +193,7 @@ static void prvSMMU_RT_Task( void *pvParameters )
     printf("Value at VA 0x70000000 - PA 0x90000000:   0x%x\n", *(uint32_t *)0x70000000);
     printf("Value at VA 0x90000000 - PA 0x90000000:   0x%x\n", *(uint32_t *)0x90000000);
 
-    if (*(uint32_t *)0x70000000 == *(uint32_t *)0x90000000) {
-        printf("TC6 Result: Passed\r\n");
-    }
-    else {
-        printf("TC6 Result: Failed\r\n");
-    }
-
-    printf("* TC7: SMMU-UnMap *\r\n");
-
+    uint32_t map = (*(volatile uint32_t *)0x70000000 == *(volatile uint32_t *)0x90000000) ? 1U : 0U;
     for (uint8_t i = 0; i < sizeof(streamId[coreid])/sizeof(uint32_t); i ++) {
         smmu_ctrl.stream_id = streamId[coreid][i];
 
@@ -220,21 +212,23 @@ static void prvSMMU_RT_Task( void *pvParameters )
     printf("Value at VA 0x70000000 - new PA 0x8E200000: 0x%x\n", *(uint32_t *)0x70000000);
     printf("Value at VA 0x90000000 - PA 0x90000000:     0x%x\n", *(uint32_t *)0x90000000);
 
-    if (*(uint32_t *)0x70000000 != *(uint32_t *)0x90000000) {
-        printf("TC7 Result: Passed\r\n");
+    uint32_t unmap = (*(volatile uint32_t *)0x70000000 != *(volatile uint32_t *)0x90000000) ? 1U : 0U;
+
+    if (map == 1U && unmap == 1U) {
+        printf("TC10.%u Result: Passed\r\n", coreid + 1);
     }
     else {
-        printf("TC7 Result: Failed\r\n");
+        printf("TC10.%u Result: Failed\r\n", coreid + 1);
     }
 
     printf("**********************************************\r\n");
 
-    printf("* TC8: Test Read only permission *\r\n");
-    printf("TC8: Passed if no further logs after <APP_END>\r\n<APP_END>\n");
+    printf("* TC9.%u: Test Read only permission *\r\n", coreid + 1);
+    printf("TC9.%u: Passed if no further logs after <APP_END>\r\n<APP_END>\n", coreid + 1);
     *(uint32_t *)0xB0000000 = 0xBEFFBEFF;
     if (*(uint32_t *)0xB0000000 == 0xBEFFBEFF)
     {
-        printf("TC8 Result: Failed\n");
+        printf("TC9.%u Result: Failed\n", coreid + 1);
         printf("**********************************************\r\n");
     }
 

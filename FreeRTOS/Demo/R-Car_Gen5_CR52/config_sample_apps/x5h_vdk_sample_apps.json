@@ -123,7 +123,7 @@
             "module": "SMMU Native",
             "name": "smmu_app",
             "bin": [
-                "smmu_app.elf",
+                "smmu_sys_dmac_app.elf",
                 "smmu_rt_core0_app.elf",
                 "smmu_rt_core1_app.elf",
                 "smmu_rt_dmac_app.elf"

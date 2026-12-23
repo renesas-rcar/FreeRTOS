@@ -6,10 +6,10 @@
 if(BOARD STREQUAL "mdp_aiacc_hil" OR BOARD STREQUAL "mdp_aiacc_rfs2")
     # Do not build SMMU SYSDMAC for AIACC 
 else()
-    set(app_name "smmu_app")
+    set(app_name "smmu_sys_dmac_app")
 
     add_executable(${app_name}
-        main.c
+        smmu_sys_dmac_app.c
     )
 
     target_compile_definitions(${app_name}
@@ -55,7 +55,7 @@ foreach(CORE IN LISTS CORES)
     endif()
 
     add_executable(${app_name}
-        smmu_core.c
+        smmu_rt_core_app.c
     )
 
     target_compile_definitions(${app_name}
@@ -89,7 +89,7 @@ endforeach()
 set(app_name "smmu_rt_dmac_app")
 
 add_executable(${app_name}
-    rtdmac_main.c
+    smmu_rt_dmac_app.c
 )
 
 target_compile_definitions(${app_name}
