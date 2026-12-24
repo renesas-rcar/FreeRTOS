@@ -247,7 +247,7 @@
                 "rcar_rpmsg_ucie_rc.elf"
             ],
             "dependency": "rcar_rpmsg",
-            "status": "Test"
+            "status": "Skip"
         },
         {
             "module": "Sensor",

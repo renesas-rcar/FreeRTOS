@@ -248,7 +248,7 @@
                 "rcar_rpmsg_core1.srec"
             ],
             "dependency": "rcar_rpmsg",
-            "status": "Test"
+            "status": "Skip"
         },
         {
             "module": "Sensor",

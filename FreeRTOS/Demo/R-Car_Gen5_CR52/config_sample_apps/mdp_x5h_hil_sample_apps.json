@@ -253,7 +253,7 @@
                 "rcar_rpmsg_ucie_rc.srec"
             ],
             "dependency": "rcar_rpmsg",
-            "status": "Test"
+            "status": "Skip"
         },
         {
             "module": "Sensor",

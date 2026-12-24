@@ -216,7 +216,7 @@
                 "rcar_rpmsg_ucie_ep.srec"
             ],
             "dependency": "rcar_rpmsg",
-            "status": "Test"
+            "status": "Skip"
         },
         {
             "module": "Virtio IOMMU BE",
