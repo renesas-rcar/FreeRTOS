@@ -118,7 +118,8 @@
             "bin": [
                 "smmu_rt_core0_app.srec",
                 "smmu_rt_core1_app.srec",
-                "smmu_rt_dmac_app.srec"
+                "smmu_rt_dmac_app.srec",
+                "smmu_multi_transaction.srec"
             ],
             "dependency": "No",
             "status": "Test"
