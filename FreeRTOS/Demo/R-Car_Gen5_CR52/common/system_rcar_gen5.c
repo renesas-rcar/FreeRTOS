@@ -28,7 +28,7 @@
 
 #define CNTCR_ADDR   ((volatile uint32_t *)0x1C000000) // Counter Control Register
 #define SILENT_CONSOLE_ON (1U)
-#define TCM_DISABLE_ON    (1U)
+#define TCM_ENABLE_ON     (1U)
 
 extern const unsigned int __bss_start__;
 extern const unsigned int __bss_end__;
@@ -42,7 +42,7 @@ extern uint32_t __tcm_start__, __tcm_end__;
 extern const uint32_t __kernel_region_start__, __kernel_region_end__;
 
 extern char __CONFIG_SILENT_CONSOLE__ __attribute__((weak)); /* Weak linker symbol for log control, NULL if not defined in linker script */
-extern char __CONFIG_TCM_DISABLE__    __attribute__((weak));
+extern char __CONFIG_TCM_ENABLE__     __attribute__((weak));
 extern uint32_t _Reset;
 uint32_t resource_table;
 #if ETHER_ENABLE
@@ -66,7 +66,7 @@ static void Init_MPU(void)
     MPU_Init();
 
 #if defined(TCM_HW_AVAILABLE) && (TCM_HW_AVAILABLE == 1)
-    if ((uint32_t)&__CONFIG_TCM_DISABLE__ != TCM_DISABLE_ON)
+    if ((uint32_t)&__CONFIG_TCM_ENABLE__ == TCM_ENABLE_ON)
     {
         MPU_SetRegion(REGION_SRAM_ATTR((uint32_t) &__kernel_region_start__, (uint32_t) &__kernel_region_end__ - (uint32_t) &__kernel_region_start__));
         MPU_SetRegion(REGION_TCM_ATTR((uint32_t) &__tcm_start__, (uint32_t) &_TCM_SIZE));
@@ -307,7 +307,7 @@ void SystemInit(void)
     Init_MPU();
 
 #if defined(TCM_HW_AVAILABLE) && (TCM_HW_AVAILABLE == 1)
-    if ((uint32_t)&__CONFIG_TCM_DISABLE__ != TCM_DISABLE_ON)
+    if ((uint32_t)&__CONFIG_TCM_ENABLE__ == TCM_ENABLE_ON)
     {
         st_memory_t info_osal = R_UTILS_GetMemoryRegionInfo(OSAL, 0);
         volatile uint32_t *osal_mem = (volatile uint32_t *)info_osal.base_address;
