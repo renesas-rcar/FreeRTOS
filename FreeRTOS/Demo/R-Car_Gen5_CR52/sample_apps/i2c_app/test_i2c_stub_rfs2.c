@@ -22,8 +22,6 @@
 #include "rcar_utils.h"
 
 #define I2C_STUB0_SLAVE_ADDR            (0x3F)
-#define I2C_STUB0_BASE                  (0x0C582E000)
-#define I2C_STUB0_RXTX_REG              (I2C_STUB0_BASE + 0x24)
 
 #define I2C_APP_SIZE (configMINIMAL_STACK_SIZE * 2)
 #define I2C_TEST_CHANNEL_COUNT 				(2)
@@ -35,7 +33,6 @@
 static void prvSetupHardware( void );
 
 static void prvI2CTask( void *pvParameters );
-static void i2cUserCallback(void *data);
 static void vPrintTestSummary(void);
 
 static bool channel1_init_ok = false;
@@ -82,8 +79,7 @@ static void prvI2CTask( void *pvParameters )
 
     /* For PIO mode */
     uint8_t send_data = 0x23;
-    uint8_t result = 0;
-    volatile uint32_t *rx_tx_reg = (volatile uint32_t *)I2C_STUB0_RXTX_REG;
+    uint8_t result = 0xFF;
 
     /* Device driver part for ch1 */
     i2c_instance_ctrl_t g_i2c_device_ctrl_1;
@@ -109,35 +105,36 @@ static void prvI2CTask( void *pvParameters )
         for (;;) {};
     }
     
-    printf("Before read I2C stub, result value is: 0x%02x\n", result);
     if (R_I2C_Read(&g_i2c_device_ctrl_1, &result, 1, false) != 0)
     {
         printf("Read FAILED\n");
     }
-    printf("After read I2C stub, result value is: 0x%02x.\n", result);
-    
-    if (result == 0x02) /* RFS2 stubs I2C read always return 0x02 */
-    {
-        channel1_read_pio_ok = true;
-    }
+    printf("Before write I2C stub, value of stub is: 0x%02x\n", result);
 
-    printf("Before write I2C stub, ICRXD_ICTXD value is: 0x%08x\n", *rx_tx_reg);
+    send_data = 0x02;
     if (R_I2C_Write(&g_i2c_device_ctrl_1, &send_data, 1, false) != 0)
     {
         printf("Write FAILED\n");
     }
-    printf("After write I2C stub, ICRXD_ICTXD value is: 0x%08x\n", *rx_tx_reg);
-    
-    if (send_data == (uint8_t)(*rx_tx_reg))
+    printf("Write DONE, read again\n");
+
+    /* Read again, expect same with send_data value after writing */
+    result = 0xFF;
+    if (R_I2C_Read(&g_i2c_device_ctrl_1, &result, 1, false) != 0)
+    {
+        printf("Read FAILED\n");
+    }
+    printf("After write I2C stub, value of stub is: 0x%02x (expect 0x%02x)\n", result, send_data);
+
+    if (result == send_data)
     {
         channel1_write_pio_ok = true;
+        channel1_read_pio_ok  = true;
     }
 
     R_I2C_Close(&g_i2c_device_ctrl_1);
     printf("------------- END TEST I2C CHANNEL %d -------------\r\n", g_i2c_device_cfg_1.channel);
 
-    result = 0;
-    send_data = 0x25;
     /* Device driver part for ch2 */
     i2c_instance_ctrl_t g_i2c_device_ctrl_2;
     i2c_master_cfg_t        g_i2c_device_cfg_2 =
@@ -149,7 +146,6 @@ static void prvI2CTask( void *pvParameters )
         .p_callback    = NULL,     // Callback
         .p_context     = &g_i2c_device_ctrl_2,
     };
-    printf("------------- Start I2C Test -------------\r\n");
     
     printf("------------- PIO Test: START TEST I2C CHANNEL %d -------------\r\n", g_i2c_device_cfg_2.channel);
     if (R_I2C_Open(&g_i2c_device_ctrl_2, &g_i2c_device_cfg_2) == 0)
@@ -162,28 +158,32 @@ static void prvI2CTask( void *pvParameters )
         for (;;) {};
     }
     
-    printf("Before read I2C stub, result value is: 0x%02x\n", result);
+    result = 0xFF;
     if (R_I2C_Read(&g_i2c_device_ctrl_2, &result, 1, false) != 0)
     {
         printf("Read FAILED\n");
     }
-    printf("After read I2C stub, result value is: 0x%02x\n", result);
+    printf("Before write I2C stub, value of stub is: 0x%02x\n", result);
 
-    if (result == 0x02) /* RFS2 stubs I2C read always return 0x02 */
-    {
-        channel2_read_pio_ok = true;
-    }
-
-    printf("Before write I2C stub, ICRXD_ICTXD value is: 0x%08x\n", *rx_tx_reg);
+    send_data = 0x05;
     if (R_I2C_Write(&g_i2c_device_ctrl_2, &send_data, 1, false) != 0)
     {
         printf("Write FAILED\n");
     }
-    printf("After write I2C stub, ICRXD_ICTXD value is: 0x%08x\n", *rx_tx_reg);
+    printf("Write DONE, read again\n");
 
-    if (send_data == (uint8_t)(*rx_tx_reg))
+    /* Read again, expect same with send_data value after writing */
+    result = 0xFF;
+    if (R_I2C_Read(&g_i2c_device_ctrl_2, &result, 1, false) != 0)
+    {
+        printf("Read FAILED\n");
+    }
+    printf("After write I2C stub, value of stub is: 0x%02x (expect 0x%02x)\n", result, send_data);
+
+    if (result == send_data)
     {
         channel2_write_pio_ok = true;
+        channel2_read_pio_ok  = true;
     }
 
     R_I2C_Close(&g_i2c_device_ctrl_2);
@@ -235,6 +235,12 @@ static void vPrintTestSummary(void)
                channel2_read_pio_ok ? "OK" : "NG",
                channel2_write_pio_ok ? "OK" : "NG");
     }
+    printf("TC5: DMA Write normal mode\r\n"
+           "TC5 Result: NA\r\n");
+    printf("TC6: DMA Read normal mode\r\n"
+           "TC6 Result: NA\r\n");
+    printf("TC7: DMA Continous mode\r\n"
+           "TC7 Result: NA\r\n");
 
     printf("============================================\r\n");
 }
