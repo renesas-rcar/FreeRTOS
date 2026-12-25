@@ -231,7 +231,9 @@ int main(void)
 {
     #if (BOARD == MDP_AIACC_HIL || BOARD == MDP_X5H_HIL)
     for (uint32_t i = 0; i < 300000000; i++)
-    {};
+    {
+        __asm volatile( "NOP" );
+    }
     #endif
     /* Configure the hardware ready to run the demo. */
     prvSetupHardware();

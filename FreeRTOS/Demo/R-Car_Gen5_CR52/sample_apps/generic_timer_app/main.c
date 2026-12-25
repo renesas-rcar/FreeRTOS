@@ -48,7 +48,9 @@ int main(void)
 {
     #if (BOARD == MDP_AIACC_HIL || BOARD == MDP_X5H_HIL)
     for (uint32_t i = 0; i < 300000000; i++)
-    {};
+    {
+        __asm volatile( "NOP" );
+    };
     #endif
     /* Configure the hardware ready to run the demo. */
     prvSetupHardware();
@@ -56,7 +58,9 @@ int main(void)
     uint64_t timer_counter_before = R_UTILS_GetTimerCounter();
     printf_raw("Counter before: %llu\nDelay a little time...\n", timer_counter_before);
     for (uint32_t i = 0; i < 300000000; i++)
-    {};
+    {
+        __asm volatile( "NOP" );
+    };
     uint64_t timer_counter_after = R_UTILS_GetTimerCounter();
     printf_raw("Counter after: %llu\n", timer_counter_after);
     if (timer_counter_after > timer_counter_before)
